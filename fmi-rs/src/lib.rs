@@ -13,6 +13,7 @@ pub mod cmake;
 pub mod dae;
 pub mod fmi2;
 pub mod fmi3;
+pub mod fmu;
 pub mod model_description;
 #[cfg(feature = "schema")]
 pub mod schema;
