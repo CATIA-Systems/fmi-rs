@@ -20,6 +20,7 @@ wasm = ["dep:wasmtime", "dep:wasmtime-wasi"]
 zip = ["dep:zip"]
 
 [dependencies]
+annotate-snippets = "0.12.17"
 anyhow = { version = "1.0", optional = true }
 approx = "0.5"
 askama = "0.16"

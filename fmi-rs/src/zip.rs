@@ -34,6 +34,28 @@ pub enum ZipError {
     InvalidEncoding,
 }
 
+/// Validates a ZIP archive
+pub fn validate_zip_archive(fmu_file: &str) -> Vec<String> {
+    let mut problems = vec![];
+
+    if let Ok(contents) = get_zip_contents(fmu_file) {
+        for entry in contents {
+            if entry.starts_with(['.', '/']) {
+                problems.push(format!(
+                    "Path '{entry}' starts with a dot ('.') or slash ('/')"
+                ));
+            }
+            if entry.contains(r"\") {
+                problems.push(format!("Path '{entry}' contains a backslash ('\\')"));
+            }
+        }
+    } else {
+        problems.push(format!("Failed to read ZIP archive: {fmu_file}"));
+    }
+
+    problems
+}
+
 /// Returns all (raw) entries of the ZIP archive
 pub fn get_zip_contents(fmu_path: impl AsRef<Path>) -> Result<Vec<String>, ZipError> {
     // Open the FMU file (which is a ZIP archive)

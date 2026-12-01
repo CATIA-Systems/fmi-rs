@@ -22,6 +22,8 @@ pub mod sim;
 pub mod sundials;
 #[cfg(feature = "test-fixtures")]
 pub mod test_fixtures;
+#[cfg(all(feature = "schema", feature = "zip"))]
+pub mod validation;
 #[cfg(feature = "zip")]
 pub mod zip;
 
