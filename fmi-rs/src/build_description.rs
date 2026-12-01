@@ -159,4 +159,10 @@ impl BuildDescription {
             .map_err(|e| BuildDescriptionError::Parse(e.to_string()))?;
         Ok(build_description)
     }
+
+    pub fn from_str(text: &str) -> Result<Self, BuildDescriptionError> {
+        let build_description: BuildDescription = quick_xml::de::from_str(text)
+            .map_err(|e| BuildDescriptionError::Parse(e.to_string()))?;
+        Ok(build_description)
+    }
 }
