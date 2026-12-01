@@ -1,6 +1,10 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 
-use std::{fs::File, io::BufReader, path::Path};
+use std::{
+    fs::{self, File},
+    io::BufReader,
+    path::Path,
+};
 
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString};
@@ -147,10 +151,13 @@ pub enum DaeManifestError {
 
 impl DaeManifest {
     pub fn from_file<P: AsRef<Path>>(path: P) -> Result<Self, DaeManifestError> {
-        let file = File::open(path)?;
-        let reader = BufReader::new(file);
-        let manifest: DaeManifest = quick_xml::de::from_reader(reader)
-            .map_err(|e| DaeManifestError::Parse(e.to_string()))?;
+        let text = fs::read_to_string(path)?;
+        DaeManifest::from_str(&text)
+    }
+
+    pub fn from_str(text: &str) -> Result<Self, DaeManifestError> {
+        let manifest: DaeManifest =
+            quick_xml::de::from_str(text).map_err(|e| DaeManifestError::Parse(e.to_string()))?;
 
         if manifest.fmiLsName != FMI_LS_NAME {
             return Err(DaeManifestError::Parse(format!(
