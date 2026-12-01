@@ -70,6 +70,17 @@ pub fn get_zip_entry(zip_path: impl AsRef<Path>, entry_name: &str) -> Result<Str
     })
 }
 
+/// Returns whether the ZIP archive contains an entry named `entry_name`.
+pub fn zip_entry_exists(zip_path: impl AsRef<Path>, entry_name: &str) -> Result<bool, ZipError> {
+    let file = File::open(zip_path)?;
+    let mut archive = ZipArchive::new(file)?;
+    match archive.by_name(entry_name) {
+        Ok(_) => Ok(true),
+        Err(zip::result::ZipError::FileNotFound) => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Extracts a ZIP archive to a given directory
 pub fn extract_zip_archive(
     zip_path: impl AsRef<Path>,
