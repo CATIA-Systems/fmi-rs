@@ -4,7 +4,7 @@ use crate::{
     fmi2::FMU2,
     model_description::fmi2::VariableType,
     sim::{
-        SimulationError,
+        Error,
         fmi2::{Trajectories, VariableValue, call},
     },
 };
@@ -21,7 +21,7 @@ impl Recorder {
         }
     }
 
-    pub fn sample<I>(&self, time: f64, fmu: &FMU2<I>) -> Result<(), SimulationError> {
+    pub fn sample<I>(&self, time: f64, fmu: &FMU2<I>) -> Result<(), Error> {
         let mut trajectories = self.trajectories.borrow_mut();
 
         trajectories.time.push(time);

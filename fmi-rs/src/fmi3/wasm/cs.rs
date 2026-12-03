@@ -19,7 +19,7 @@ wasmtime::component::bindgen!({
 
 use fmi::fmi3::types::{DependencyKind, IntervalFraction, IntervalQualifier, Status};
 
-use crate::sim::SimulationError;
+use crate::Error;
 
 const TARGET_PLATFORM: &str = "wasm32-wasip2";
 
@@ -104,7 +104,7 @@ pub struct WasmBackend {
 }
 
 impl WasmLibrary {
-    pub fn load(file: impl AsRef<Path>) -> Result<WasmLibrary, SimulationError> {
+    pub fn load(file: impl AsRef<Path>) -> Result<WasmLibrary, Error> {
         let mut cfg = Config::new();
         cfg.wasm_component_model(true);
 
@@ -138,8 +138,8 @@ impl Implementation for WasmLibrary {
         _visible: bool,
         _loggingOn: bool,
         _logger: Arc<dyn Logger>,
-    ) -> Result<Arc<dyn Instance>, SimulationError> {
-        Err(SimulationError::InterfaceType)
+    ) -> Result<Arc<dyn Instance>, Error> {
+        Err(Error::InterfaceType)
     }
 
     fn instantiateCoSimulation(
@@ -153,7 +153,7 @@ impl Implementation for WasmLibrary {
         earlyReturnAllowed: bool,
         requiredIntermediateVariables: &[fmi3ValueReference],
         _logger: Arc<dyn Logger>,
-    ) -> Result<Arc<dyn Instance>, SimulationError> {
+    ) -> Result<Arc<dyn Instance>, Error> {
         let mut store = Store::new(&self.engine, HostState::default());
 
         let world = CoSimulationFmu::instantiate(&mut store, &self.component, &self.linker)?;
@@ -184,7 +184,7 @@ impl Implementation for WasmLibrary {
                 earlyReturnAllowed,
                 requiredIntermediateVariables,
             )?
-            .ok_or(SimulationError::Instantiation)?;
+            .ok_or(Error::Instantiation)?;
 
         #[allow(clippy::arc_with_non_send_sync)]
         Ok(Arc::new(WasmBackend {

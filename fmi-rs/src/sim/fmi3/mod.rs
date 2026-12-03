@@ -8,9 +8,9 @@ pub mod recorder;
 use std::sync::Arc;
 use std::{fs, ptr};
 
+use crate::Error;
 use crate::fmi3::LibraryKind;
 use crate::model_description::fmi3::{Causality, ModelDescription};
-use crate::sim::SimulationError;
 use crate::{
     fmi3::{FMU3, types::*},
     model_description::fmi3::{ModelVariable, VariableType},
@@ -289,83 +289,83 @@ impl Trajectories {
 pub fn parse_variable_value(
     variable_type: &VariableType,
     literal: &str,
-) -> Result<VariableValue, SimulationError> {
+) -> Result<VariableValue, Error> {
     match variable_type {
         VariableType::Float32 { .. } => {
             let values: Result<Vec<fmi3Float32>, _> =
                 literal.split_whitespace().map(|v| v.parse()).collect();
             Ok(VariableValue::Float32(
-                values.map_err(|e| SimulationError::Parse(e.to_string()))?,
+                values.map_err(|e| Error::Parse(e.to_string()))?,
             ))
         }
         VariableType::Float64 { .. } => {
             let values: Result<Vec<fmi3Float64>, _> =
                 literal.split_whitespace().map(|v| v.parse()).collect();
             Ok(VariableValue::Float64(
-                values.map_err(|e| SimulationError::Parse(e.to_string()))?,
+                values.map_err(|e| Error::Parse(e.to_string()))?,
             ))
         }
         VariableType::Int8 { .. } => {
             let values: Result<Vec<fmi3Int8>, _> =
                 literal.split_whitespace().map(|v| v.parse()).collect();
             Ok(VariableValue::Int8(
-                values.map_err(|e| SimulationError::Parse(e.to_string()))?,
+                values.map_err(|e| Error::Parse(e.to_string()))?,
             ))
         }
         VariableType::UInt8 { .. } => {
             let values: Result<Vec<fmi3UInt8>, _> =
                 literal.split_whitespace().map(|v| v.parse()).collect();
             Ok(VariableValue::UInt8(
-                values.map_err(|e| SimulationError::Parse(e.to_string()))?,
+                values.map_err(|e| Error::Parse(e.to_string()))?,
             ))
         }
         VariableType::Int16 { .. } => {
             let values: Result<Vec<fmi3Int16>, _> =
                 literal.split_whitespace().map(|v| v.parse()).collect();
             Ok(VariableValue::Int16(
-                values.map_err(|e| SimulationError::Parse(e.to_string()))?,
+                values.map_err(|e| Error::Parse(e.to_string()))?,
             ))
         }
         VariableType::UInt16 { .. } => {
             let values: Result<Vec<fmi3UInt16>, _> =
                 literal.split_whitespace().map(|v| v.parse()).collect();
             Ok(VariableValue::UInt16(
-                values.map_err(|e| SimulationError::Parse(e.to_string()))?,
+                values.map_err(|e| Error::Parse(e.to_string()))?,
             ))
         }
         VariableType::Int32 { .. } => {
             let values: Result<Vec<fmi3Int32>, _> =
                 literal.split_whitespace().map(|v| v.parse()).collect();
             Ok(VariableValue::Int32(
-                values.map_err(|e| SimulationError::Parse(e.to_string()))?,
+                values.map_err(|e| Error::Parse(e.to_string()))?,
             ))
         }
         VariableType::UInt32 { .. } => {
             let values: Result<Vec<fmi3UInt32>, _> =
                 literal.split_whitespace().map(|v| v.parse()).collect();
             Ok(VariableValue::UInt32(
-                values.map_err(|e| SimulationError::Parse(e.to_string()))?,
+                values.map_err(|e| Error::Parse(e.to_string()))?,
             ))
         }
         VariableType::Int64 { .. } | VariableType::Enumeration { .. } => {
             let values: Result<Vec<fmi3Int64>, _> =
                 literal.split_whitespace().map(|v| v.parse()).collect();
             Ok(VariableValue::Int64(
-                values.map_err(|e| SimulationError::Parse(e.to_string()))?,
+                values.map_err(|e| Error::Parse(e.to_string()))?,
             ))
         }
         VariableType::UInt64 { .. } => {
             let values: Result<Vec<fmi3UInt64>, _> =
                 literal.split_whitespace().map(|v| v.parse()).collect();
             Ok(VariableValue::UInt64(
-                values.map_err(|e| SimulationError::Parse(e.to_string()))?,
+                values.map_err(|e| Error::Parse(e.to_string()))?,
             ))
         }
         VariableType::Boolean { .. } | VariableType::Clock { .. } => {
             let values: Result<Vec<fmi3Boolean>, _> =
                 literal.split_whitespace().map(|v| v.parse()).collect();
             Ok(VariableValue::Boolean(
-                values.map_err(|e| SimulationError::Parse(e.to_string()))?,
+                values.map_err(|e| Error::Parse(e.to_string()))?,
             ))
         }
         VariableType::String { .. } => {
@@ -373,11 +373,11 @@ pub fn parse_variable_value(
             Ok(VariableValue::String(values))
         }
         VariableType::Binary { .. } => {
-            let values: Result<Vec<Vec<fmi3Byte>>, SimulationError> = literal
+            let values: Result<Vec<Vec<fmi3Byte>>, Error> = literal
                 .split_whitespace()
                 .map(|hex_str| {
                     if hex_str.len() % 2 != 0 {
-                        return Err(SimulationError::Parse(format!(
+                        return Err(Error::Parse(format!(
                             "Invalid hex string length: {}",
                             hex_str
                         )));
@@ -386,13 +386,12 @@ pub fn parse_variable_value(
                     let mut bytes = Vec::new();
 
                     for pair in hex_str.as_bytes().as_chunks::<2>().0 {
-                        let byte_str = std::str::from_utf8(pair).map_err(|error| {
-                            SimulationError::Parse(format!("Invalid hex byte: {error}"))
-                        })?;
+                        let byte_str = std::str::from_utf8(pair)
+                            .map_err(|error| Error::Parse(format!("Invalid hex byte: {error}")))?;
                         match u8::from_str_radix(byte_str, 16) {
                             Ok(byte) => bytes.push(byte),
                             Err(e) => {
-                                return Err(SimulationError::Parse(format!(
+                                return Err(Error::Parse(format!(
                                     "Invalid hex byte '{}': {}",
                                     byte_str, e
                                 )));
@@ -404,7 +403,7 @@ pub fn parse_variable_value(
                 })
                 .collect();
             Ok(VariableValue::Binary(
-                values.map_err(|e| SimulationError::Parse(e.to_string()))?,
+                values.map_err(|e| Error::Parse(e.to_string()))?,
             ))
         }
     }
@@ -438,11 +437,11 @@ pub fn set_variable_value(
     }
 }
 
-pub fn call(status: fmi3Status) -> Result<fmi3Status, SimulationError> {
+pub fn call(status: fmi3Status) -> Result<fmi3Status, Error> {
     if matches!(status, fmi3Status::Ok | fmi3Status::Warning) {
         Ok(status)
     } else {
-        Err(SimulationError::fmi_call_failed(status))
+        Err(Error::fmi_call_failed(status))
     }
 }
 
@@ -450,7 +449,7 @@ fn set_start_values(
     start_values: &Vec<(String, String)>,
     model_description: &ModelDescription,
     fmu: &FMU3,
-) -> Result<fmi3Status, SimulationError> {
+) -> Result<fmi3Status, Error> {
     let mut configuration_mode = false;
 
     let mut non_structural_start_values = vec![];
@@ -470,7 +469,7 @@ fn set_start_values(
                     call(set_variable_value(fmu, variable.valueReference, &value))?;
                 }
                 Err(e) => {
-                    return Err(SimulationError::Parameter(format!(
+                    return Err(Error::Parameter(format!(
                         "Invalid value '{literal}' for variable '{var_name}': {e}"
                     )));
                 }
@@ -493,7 +492,7 @@ fn set_start_values(
                 call(set_variable_value(fmu, variable.valueReference, &value))?;
             }
             Err(e) => {
-                return Err(SimulationError::Parameter(format!(
+                return Err(Error::Parameter(format!(
                     "Invalid value '{literal}' for variable '{var_name}': {e}"
                 )));
             }
@@ -503,8 +502,8 @@ fn set_start_values(
     Ok(fmi3Status::Ok)
 }
 
-fn read_initial_fmu_state(fmu: &FMU3, path: &Path) -> Result<(), SimulationError> {
-    let serialized_state = fs::read(path).map_err(SimulationError::io(&path))?;
+fn read_initial_fmu_state(fmu: &FMU3, path: &Path) -> Result<(), Error> {
+    let serialized_state = fs::read(path).map_err(Error::io(&path))?;
     let mut fmu_state = ptr::null_mut();
 
     call(fmu.deserializeFMUState(&serialized_state, &mut fmu_state))?;
@@ -513,7 +512,7 @@ fn read_initial_fmu_state(fmu: &FMU3, path: &Path) -> Result<(), SimulationError
     Ok(())
 }
 
-fn write_final_fmu_state(fmu: &FMU3, path: &Path) -> Result<(), SimulationError> {
+fn write_final_fmu_state(fmu: &FMU3, path: &Path) -> Result<(), Error> {
     let mut fmu_state = ptr::null_mut();
     call(fmu.getFMUState(&mut fmu_state))?;
 
@@ -523,7 +522,7 @@ fn write_final_fmu_state(fmu: &FMU3, path: &Path) -> Result<(), SimulationError>
     let mut serialized_state = vec![0; size];
     call(fmu.serializeFMUState(fmu_state, &mut serialized_state))?;
 
-    fs::write(path, &serialized_state).map_err(SimulationError::io(&path))?;
+    fs::write(path, &serialized_state).map_err(Error::io(&path))?;
 
     Ok(())
 }

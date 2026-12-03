@@ -6,11 +6,10 @@ use std::{
 pub use fmi_rs_macros::log_call;
 use libloading::{Library, Symbol};
 
-use crate::sim::SimulationError;
-
 pub mod build_description;
 pub mod cmake;
 pub mod dae;
+pub mod error;
 pub mod fmi2;
 pub mod fmi3;
 pub mod fmu;
@@ -26,6 +25,8 @@ pub mod test_fixtures;
 pub mod validation;
 #[cfg(feature = "zip")]
 pub mod zip;
+
+pub use error::Error;
 
 #[cfg(target_os = "linux")]
 pub const SHARED_LIBRARY_EXTENSION: &str = ".so";
@@ -52,14 +53,11 @@ impl CStrExt for *const c_char {
 }
 
 #[allow(clippy::missing_transmute_annotations)]
-fn get_symbol<T>(
-    library: &Library,
-    symbol_name: &[u8],
-) -> Result<Symbol<'static, T>, SimulationError> {
+fn get_symbol<T>(library: &Library, symbol_name: &[u8]) -> Result<Symbol<'static, T>, Error> {
     unsafe {
         let symbol: Symbol<T> = library.get(symbol_name).map_err(|source| {
             let name = str::from_utf8_unchecked(symbol_name).to_owned();
-            SimulationError::Symbol { name, source }
+            Error::Symbol { name, source }
         })?;
         Ok(std::mem::transmute(symbol))
     }
@@ -77,7 +75,7 @@ fn platform_binary_path(
         .join(format!("{model_identifier}{SHARED_LIBRARY_EXTENSION}"))
 }
 
-fn load_platform_binary(file: impl AsRef<Path>) -> Result<Box<Library>, SimulationError> {
+fn load_platform_binary(file: impl AsRef<Path>) -> Result<Box<Library>, Error> {
     let shared_library_path = PathBuf::from(file.as_ref());
 
     #[cfg(target_os = "windows")]
@@ -104,7 +102,7 @@ fn load_platform_binary(file: impl AsRef<Path>) -> Result<Box<Library>, Simulati
 
             let library =
                 WinLibrary::load_with_flags(&shared_library_path, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
-                    .map_err(|e| SimulationError::Library {
+                    .map_err(|e| Error::Library {
                         path: shared_library_path,
                         source: e,
                     })?;
@@ -119,7 +117,7 @@ fn load_platform_binary(file: impl AsRef<Path>) -> Result<Box<Library>, Simulati
 
     #[cfg(not(target_os = "windows"))]
     let library = unsafe {
-        libloading::Library::new(&shared_library_path).map_err(|e| SimulationError::Library {
+        libloading::Library::new(&shared_library_path).map_err(|e| Error::Library {
             path: shared_library_path,
             source: e,
         })?

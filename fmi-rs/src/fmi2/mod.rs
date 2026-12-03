@@ -9,9 +9,9 @@ pub mod builder;
 pub mod log;
 pub mod types;
 
+use crate::Error;
 use crate::fmi2::log::Logger;
 use crate::log_call;
-use crate::sim::SimulationError;
 use crate::{CStrExt, get_symbol, load_platform_binary, platform_binary_path};
 use libloading::Library;
 use std::ffi::{CStr, CString};
@@ -201,7 +201,7 @@ impl<T> FMU2<T> {
         logCalls: bool,
         interfaceType: T,
         provideMemoryManagementFunctions: bool,
-    ) -> Result<Arc<FMU2<T>>, SimulationError> {
+    ) -> Result<Arc<FMU2<T>>, Error> {
         let fmi2GetVersion = *get_symbol(&library, b"fmi2GetVersion")?;
         let fmi2GetTypesPlatform = *get_symbol(&library, b"fmi2GetTypesPlatform")?;
         let fmi2SetDebugLogging = *get_symbol(&library, b"fmi2SetDebugLogging")?;
@@ -341,7 +341,7 @@ impl<T> FMU2<T> {
             mut_fmu.component = component;
             Ok(fmu)
         } else {
-            Err(SimulationError::Instantiation)
+            Err(Error::Instantiation)
         }
     }
 
@@ -616,7 +616,7 @@ impl FMU2<ME> {
         logCalls: bool,
         logger: Arc<dyn Logger>,
         provideMemoryManagementFunctions: bool,
-    ) -> Result<Arc<FMU2<ME>>, SimulationError> {
+    ) -> Result<Arc<FMU2<ME>>, Error> {
         let file = platform_binary_path(unzipdir, PLATFORM, modelIdentifier);
         let library = load_platform_binary(file)?;
 
@@ -779,7 +779,7 @@ impl FMU2<CS> {
         logCalls: bool,
         logger: Arc<dyn Logger>,
         provideMemoryManagementFunctions: bool,
-    ) -> Result<Arc<FMU2<CS>>, SimulationError> {
+    ) -> Result<Arc<FMU2<CS>>, Error> {
         let file = platform_binary_path(unzipdir, PLATFORM, modelIdentifier);
         let library = load_platform_binary(file)?;
 

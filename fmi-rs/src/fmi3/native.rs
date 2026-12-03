@@ -1,7 +1,7 @@
 use super::types::*;
+use crate::Error;
 use crate::fmi3::log::Logger;
 use crate::fmi3::{Implementation, Instance};
-use crate::sim::SimulationError::{self};
 use crate::{CStrExt, get_symbol, load_platform_binary};
 use itertools::izip;
 use libloading::Library;
@@ -147,7 +147,7 @@ pub struct NativeLibrary {
 }
 
 impl NativeLibrary {
-    pub fn load(file: impl AsRef<Path>) -> Result<Arc<NativeLibrary>, SimulationError> {
+    pub fn load(file: impl AsRef<Path>) -> Result<Arc<NativeLibrary>, Error> {
         let library = load_platform_binary(file)?;
 
         /***************************************************
@@ -388,7 +388,7 @@ impl Implementation for Arc<NativeLibrary> {
         earlyReturnAllowed: bool,
         requiredIntermediateVariables: &[fmi3ValueReference],
         logger: Arc<dyn Logger>,
-    ) -> Result<Arc<dyn Instance>, SimulationError> {
+    ) -> Result<Arc<dyn Instance>, Error> {
         let log_message = fmi3_logger_callback as *const fmi3LogMessageCallback;
         let intermediate_update = ptr::null_mut() as *const fmi3IntermediateUpdateCallback;
 
@@ -426,7 +426,7 @@ impl Implementation for Arc<NativeLibrary> {
         };
 
         if instance.is_null() {
-            Err(SimulationError::Instantiation)
+            Err(Error::Instantiation)
         } else {
             let native_instance_ptr = instanceEnvironment as *mut NativeInstance;
             let mut_native_instance: &mut NativeInstance = unsafe { &mut *native_instance_ptr };
@@ -443,7 +443,7 @@ impl Implementation for Arc<NativeLibrary> {
         visible: bool,
         loggingOn: bool,
         logger: Arc<dyn Logger>,
-    ) -> Result<Arc<dyn Instance>, SimulationError> {
+    ) -> Result<Arc<dyn Instance>, Error> {
         let log_message = fmi3_logger_callback as *const fmi3LogMessageCallback;
 
         let resource_path_cstr = resource_path_cstring(resourcePath);
@@ -475,7 +475,7 @@ impl Implementation for Arc<NativeLibrary> {
         };
 
         if instance.is_null() {
-            Err(SimulationError::Instantiation)
+            Err(Error::Instantiation)
         } else {
             let native_instance_ptr = instanceEnvironment as *mut NativeInstance;
             let mut_native_instance: &mut NativeInstance = unsafe { &mut *native_instance_ptr };

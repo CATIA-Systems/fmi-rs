@@ -1,13 +1,13 @@
 #![allow(non_snake_case)]
 
 use crate::{
+    Error,
     fmi3::{
         self, FMU3, Implementation,
         log::DefaultLogger,
         native::{NativeLibrary, PLATFORM_TUPLE},
     },
     platform_binary_path,
-    sim::SimulationError,
     zip::extract_zip_archive,
 };
 use std::{
@@ -30,8 +30,8 @@ pub struct FMU3Builder {
 }
 
 impl FMU3Builder {
-    pub fn new<P: AsRef<Path>>(fmu_path: &P) -> Result<Self, SimulationError> {
-        let unzipdir = TempDir::new().map_err(SimulationError::io(fmu_path.as_ref()))?;
+    pub fn new<P: AsRef<Path>>(fmu_path: &P) -> Result<Self, Error> {
+        let unzipdir = TempDir::new().map_err(Error::io(fmu_path.as_ref()))?;
 
         extract_zip_archive(fmu_path, &unzipdir)?;
 
@@ -73,10 +73,10 @@ impl FMU3Builder {
         self
     }
 
-    pub fn instantiate_me(&self, instanceName: &str) -> Result<Arc<FMU3>, SimulationError> {
+    pub fn instantiate_me(&self, instanceName: &str) -> Result<Arc<FMU3>, Error> {
         if let Some(me) = &self.model_description.modelExchange {
             let logger = Arc::new(if let Some(log_file) = &self.logFile {
-                DefaultLogger::from_path(log_file).map_err(SimulationError::io(&log_file))?
+                DefaultLogger::from_path(log_file).map_err(Error::io(&log_file))?
             } else {
                 DefaultLogger::default()
             });
@@ -104,14 +104,14 @@ impl FMU3Builder {
                 self.logCalls,
             )
         } else {
-            Err(SimulationError::InterfaceType)
+            Err(Error::InterfaceType)
         }
     }
 
-    pub fn instantiate_cs(&self, instanceName: &str) -> Result<Arc<FMU3>, SimulationError> {
+    pub fn instantiate_cs(&self, instanceName: &str) -> Result<Arc<FMU3>, Error> {
         if let Some(cs) = &self.model_description.coSimulation {
             let logger = Arc::new(if let Some(log_file) = &self.logFile {
-                DefaultLogger::from_path(log_file).map_err(SimulationError::io(&log_file))?
+                DefaultLogger::from_path(log_file).map_err(Error::io(&log_file))?
             } else {
                 DefaultLogger::default()
             });
@@ -142,7 +142,7 @@ impl FMU3Builder {
                 None,
             )
         } else {
-            Err(SimulationError::InterfaceType)
+            Err(Error::InterfaceType)
         }
     }
 }

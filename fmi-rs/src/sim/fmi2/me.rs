@@ -7,7 +7,7 @@ use crate::{
         types::{fmi2False, fmi2Real, fmi2Status, fmi2ValueReference},
     },
     sim::{
-        SimulationError, SimulationSliceExt,
+        Error, SimulationSliceExt,
         fmi2::{
             SimulationSettings, call, input::StaticInput, read_initial_fmu_state,
             recorder::Recorder, set_start_values, write_final_fmu_state,
@@ -23,7 +23,7 @@ pub fn simulate<S: SolverFactory>(
     solver_factory: &S,
     input: Option<Arc<StaticInput>>,
     recorder: Arc<Recorder>,
-) -> Result<(), SimulationError> {
+) -> Result<(), Error> {
     let start_time = settings.start_time;
     let stop_time = settings.stop_time;
     let set_stop_time = settings.set_stop_time;
@@ -31,7 +31,7 @@ pub fn simulate<S: SolverFactory>(
     let relative_tolerance = settings.tolerance;
 
     validate_simulation_steps(start_time, stop_time, output_interval, relative_tolerance)
-        .map_err(|e| SimulationError::Parameter(e.to_string()))?;
+        .map_err(|e| Error::Parameter(e.to_string()))?;
 
     let mut time = start_time;
 
@@ -39,12 +39,12 @@ pub fn simulate<S: SolverFactory>(
         .model_description
         .modelExchange
         .as_ref()
-        .ok_or(SimulationError::InterfaceType)?;
+        .ok_or(Error::InterfaceType)?;
 
     let needs_completed_integrator_step = !model_exchange.completedIntegratorStepNotNeeded;
 
     let logger = Arc::new(if let Some(log_file) = &settings.log_file {
-        DefaultLogger::from_path(log_file).map_err(SimulationError::io(&log_file))?
+        DefaultLogger::from_path(log_file).map_err(Error::io(&log_file))?
     } else {
         DefaultLogger::default()
     });
@@ -105,7 +105,7 @@ pub fn simulate<S: SolverFactory>(
             if let Some(next_event_time) = next_event_time
                 && relative_le(next_event_time, time, relative_tolerance)
             {
-                return Err(SimulationError::NextEventTime {
+                return Err(Error::NextEventTime {
                     time,
                     next_event_time,
                     relative_tolerance,
@@ -225,7 +225,7 @@ pub fn simulate<S: SolverFactory>(
                 if let Some(next_event_time) = next_event_time
                     && relative_le(next_event_time, time, relative_tolerance)
                 {
-                    return Err(SimulationError::NextEventTime {
+                    return Err(Error::NextEventTime {
                         time,
                         next_event_time,
                         relative_tolerance,
@@ -261,7 +261,7 @@ fn create_ode<'a>(
     settings: &SimulationSettings,
     input: Option<Arc<StaticInput>>,
     fmu: &'a FMU2<ME>,
-) -> Result<Ode2<'a>, SimulationError> {
+) -> Result<Ode2<'a>, Error> {
     let mut known_vrs = vec![];
     let mut unknown_vrs = vec![];
 
@@ -269,7 +269,7 @@ fn create_ode<'a>(
         .model_description
         .modelExchange
         .as_ref()
-        .ok_or(SimulationError::InterfaceType)?
+        .ok_or(Error::InterfaceType)?
         .providesDirectionalDerivative;
 
     for unknown in &settings.model_description.derivatives {
@@ -308,7 +308,7 @@ pub struct Ode2<'a> {
 macro_rules! expect_ok {
     ($result:expr) => {
         if $result != fmi2Status::Ok {
-            return Err(SimulationError::fmi_call_failed($result));
+            return Err(Error::fmi_call_failed($result));
         }
     };
 }
@@ -322,13 +322,13 @@ impl<'a> Ode for Ode2<'a> {
         self.nz
     }
 
-    fn init(&self, x: &mut [f64], nominals: &mut [f64]) -> Result<(), SimulationError> {
+    fn init(&self, x: &mut [f64], nominals: &mut [f64]) -> Result<(), Error> {
         expect_ok!(self.fmu.getContinuousStates(x));
         expect_ok!(self.fmu.getNominalsOfContinuousStates(nominals));
         Ok(())
     }
 
-    fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), SimulationError> {
+    fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error> {
         if self.nx > 0 {
             expect_ok!(self.fmu.setTime(time));
 
@@ -342,7 +342,7 @@ impl<'a> Ode for Ode2<'a> {
         Ok(())
     }
 
-    fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), SimulationError> {
+    fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error> {
         if self.nz > 0 {
             expect_ok!(self.fmu.setTime(time));
             expect_ok!(self.fmu.setContinuousStates(x));
@@ -355,7 +355,7 @@ impl<'a> Ode for Ode2<'a> {
         self.supports_jacobian
     }
 
-    fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), SimulationError> {
+    fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), Error> {
         expect_ok!(self.fmu.setTime(time));
 
         if let Some(input) = &self.input {

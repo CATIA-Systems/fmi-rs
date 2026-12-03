@@ -19,7 +19,7 @@ wasmtime::component::bindgen!({
 
 use fmi::fmi3::types::{DependencyKind, IntervalFraction, IntervalQualifier, Status};
 
-use crate::sim::SimulationError;
+use crate::Error;
 
 impl From<Status> for fmi3Status {
     fn from(val: Status) -> Self {
@@ -89,7 +89,7 @@ pub struct WasmInstance {
 }
 
 impl WasmLibrary {
-    pub fn load(file: impl AsRef<Path>) -> Result<WasmLibrary, SimulationError> {
+    pub fn load(file: impl AsRef<Path>) -> Result<WasmLibrary, Error> {
         let mut cfg = Config::new();
         cfg.wasm_component_model(true);
 
@@ -123,7 +123,7 @@ impl Implementation for WasmLibrary {
         visible: bool,
         loggingOn: bool,
         _logger: Arc<dyn Logger>,
-    ) -> Result<Arc<dyn Instance>, SimulationError> {
+    ) -> Result<Arc<dyn Instance>, Error> {
         let mut store = Store::new(&self.engine, HostState::default());
 
         let world = ModelExchangeFmu::instantiate(&mut store, &self.component, &self.linker)?;
@@ -143,7 +143,7 @@ impl Implementation for WasmLibrary {
                 visible,
                 loggingOn,
             )?
-            .ok_or(SimulationError::Instantiation)?;
+            .ok_or(Error::Instantiation)?;
 
         #[allow(clippy::arc_with_non_send_sync)]
         Ok(Arc::new(WasmInstance {
@@ -164,8 +164,8 @@ impl Implementation for WasmLibrary {
         _earlyReturnAllowed: bool,
         _requiredIntermediateVariables: &[fmi3ValueReference],
         _logger: Arc<dyn Logger>,
-    ) -> Result<Arc<dyn Instance>, SimulationError> {
-        Err(SimulationError::InterfaceType)
+    ) -> Result<Arc<dyn Instance>, Error> {
+        Err(Error::InterfaceType)
     }
 }
 

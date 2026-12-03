@@ -1,7 +1,7 @@
 use crate::{
     model_description::fmi3::ModelDescription,
     sim::{
-        SimulationError, SimulationSliceExt,
+        Error, SimulationSliceExt,
         fmi3::{Trajectories, parse_variable_value},
     },
 };
@@ -40,15 +40,13 @@ pub fn write_csv<P: AsRef<Path>>(
 pub fn read_csv<R: Read>(
     reader: R,
     model_description: Arc<ModelDescription>,
-) -> Result<Trajectories, SimulationError> {
+) -> Result<Trajectories, Error> {
     let mut reader = csv::Reader::from_reader(reader);
 
     let headers = match reader.headers() {
         Ok(record) => record,
         Err(e) => {
-            return Err(SimulationError::Parse(format!(
-                "Failed to read headers: {e}"
-            )));
+            return Err(Error::Parse(format!("Failed to read headers: {e}")));
         }
     };
 
@@ -62,7 +60,7 @@ pub fn read_csv<R: Read>(
     let mut rows = vec![];
 
     for (i, result) in reader.records().enumerate() {
-        let record = result.map_err(|e| SimulationError::Parse(e.to_string()))?;
+        let record = result.map_err(|e| Error::Parse(e.to_string()))?;
 
         let mut row = vec![];
         let mut it = record.iter();
@@ -70,14 +68,11 @@ pub fn read_csv<R: Read>(
         let next_time: f64 = it
             .next()
             .ok_or_else(|| {
-                SimulationError::Parameter(format!(
-                    "Missing time value in row {}",
-                    i.saturating_add(2)
-                ))
+                Error::Parameter(format!("Missing time value in row {}", i.saturating_add(2)))
             })?
             .parse()
             .map_err(|e| {
-                SimulationError::Parse(format!(
+                Error::Parse(format!(
                     "Failed to parse time value '{}' in row {}: {}",
                     record.get(0).unwrap_or(""),
                     i.saturating_add(2),
@@ -92,7 +87,7 @@ pub fn read_csv<R: Read>(
             let variable = &model_description.modelVariables.try_get(*variable_index)?;
             row.push(
                 parse_variable_value(&variable.variableType, literal).map_err(|e| {
-                    SimulationError::Parse(format!(
+                    Error::Parse(format!(
                         "Failed to parse '{literal:?}' (row {}, column {}): {e}",
                         i.saturating_add(2),
                         j.saturating_add(2)
@@ -111,7 +106,7 @@ pub fn read_csv<R: Read>(
         rows,
     };
 
-    trajectories.validate().map_err(SimulationError::Parse)?;
+    trajectories.validate().map_err(Error::Parse)?;
 
     Ok(trajectories)
 }

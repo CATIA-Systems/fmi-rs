@@ -10,9 +10,7 @@ use crate::platform_binary_path;
 use crate::sim::fmi3::{
     SimulationSettings, call, read_initial_fmu_state, set_start_values, write_final_fmu_state,
 };
-use crate::sim::{
-    SimulationError, next_communication_point, next_regular_point, validate_simulation_steps,
-};
+use crate::sim::{Error, next_communication_point, next_regular_point, validate_simulation_steps};
 use crate::{
     fmi3::FMU3,
     sim::{
@@ -70,7 +68,7 @@ pub fn simulate(
     settings: &SimulationSettings,
     input: Option<Arc<StaticInput>>,
     recorder: Arc<Recorder>,
-) -> Result<(), SimulationError> {
+) -> Result<(), Error> {
     let start_time = settings.start_time;
     let stop_time = settings.stop_time;
     let set_stop_time = settings.set_stop_time;
@@ -79,7 +77,7 @@ pub fn simulate(
     let relative_tolerance = settings.tolerance;
 
     validate_simulation_steps(start_time, stop_time, output_interval, relative_tolerance)
-        .map_err(SimulationError::Parameter)?;
+        .map_err(Error::Parameter)?;
 
     let mut time = start_time;
 
@@ -87,13 +85,13 @@ pub fn simulate(
         .model_description
         .coSimulation
         .as_ref()
-        .ok_or(SimulationError::InterfaceType)?;
+        .ok_or(Error::InterfaceType)?;
 
     let can_handle_variable_communication_step_size =
         co_simulation.canHandleVariableCommunicationStepSize;
 
     let logger = Arc::new(if let Some(log_file) = &settings.log_file {
-        DefaultLogger::from_path(log_file).map_err(SimulationError::io(&log_file))?
+        DefaultLogger::from_path(log_file).map_err(Error::io(&log_file))?
     } else {
         DefaultLogger::default()
     });
@@ -196,7 +194,7 @@ pub fn simulate(
                 if let Some(next_event_time) = nextEventTime
                     && relative_le(next_event_time, time, relative_tolerance)
                 {
-                    return Err(SimulationError::NextEventTime {
+                    return Err(Error::NextEventTime {
                         time,
                         next_event_time,
                         relative_tolerance,
@@ -267,7 +265,7 @@ pub fn simulate(
         ))?;
 
         if early_return && !settings.early_return_allowed {
-            return Err(SimulationError::Parameter(
+            return Err(Error::Parameter(
                 "The FMU returned early from fmi3DoStep() but early return is not allowed"
                     .to_owned(),
             ));
@@ -326,7 +324,7 @@ pub fn simulate(
                 if let Some(next_event_time) = nextEventTime
                     && relative_le(next_event_time, time, relative_tolerance)
                 {
-                    return Err(SimulationError::NextEventTime {
+                    return Err(Error::NextEventTime {
                         time,
                         next_event_time,
                         relative_tolerance,

@@ -1,8 +1,8 @@
 use std::ffi::c_void;
 use std::slice::from_raw_parts_mut;
 
+use crate::Error;
 use crate::fmi3::types::{fmi3Status, fmi3ValueReference};
-use crate::sim::SimulationError;
 use crate::sim::solver::{Dae, Ode, Solver, SolverFactory};
 use crate::sundials::ida::{
     IDA_NORMAL, IDA_ROOT_RETURN, IDA_SUCCESS, IDA_TSTOP_RETURN, IDACreate, IDAFree, IDAInit,
@@ -34,10 +34,7 @@ pub struct Ida<D: Dae> {
 macro_rules! expect_no_error {
     ($flag:expr, $message:expr) => {
         if $flag != 0 {
-            return Err(SimulationError::Solver(format!(
-                "{}: error code {}",
-                $message, $flag
-            )));
+            return Err(Error::Solver(format!("{}: error code {}", $message, $flag)));
         }
     };
 }
@@ -45,7 +42,7 @@ macro_rules! expect_no_error {
 macro_rules! expect_not_null {
     ($ptr:expr, $message:expr) => {
         if $ptr.is_null() {
-            return Err(SimulationError::Solver($message.into()));
+            return Err(Error::Solver($message.into()));
         }
     };
 }
@@ -53,7 +50,7 @@ macro_rules! expect_not_null {
 macro_rules! expect_ok {
     ($result:expr) => {
         if $result != fmi3Status::Ok {
-            return Err(SimulationError::fmi_call_failed($result));
+            return Err(Error::fmi_call_failed($result));
         }
     };
 }
@@ -120,7 +117,7 @@ extern "C" fn jac<D: Dae>(
 }
 
 impl<D: Dae> Solver for Ida<D> {
-    fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), SimulationError> {
+    fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), Error> {
         unsafe {
             let mut tret = 0.0;
 
@@ -134,20 +131,18 @@ impl<D: Dae> Solver for Ida<D> {
             );
 
             if retval == IDA_TSTOP_RETURN {
-                return Err(SimulationError::Solver("IDA_TSTOP_RETURN".to_owned()));
+                return Err(Error::Solver("IDA_TSTOP_RETURN".to_owned()));
             }
 
             if retval < IDA_SUCCESS {
-                return Err(SimulationError::Solver(format!(
-                    "IDASolve failed with code {retval}"
-                )));
+                return Err(Error::Solver(format!("IDASolve failed with code {retval}")));
             }
 
             Ok((tret, (*self.yy).as_mut(), retval == IDA_ROOT_RETURN))
         }
     }
 
-    fn reset(&mut self, time: f64) -> Result<(), SimulationError> {
+    fn reset(&mut self, time: f64) -> Result<(), Error> {
         unsafe {
             let knowns = (*self.yy).as_mut();
             let absolut_tolerances = (*self.avtol).as_mut();
@@ -194,8 +189,8 @@ impl SolverFactory for IdaSolverFactory {
         rtol: f64,
         _ode: O,
         dae: Option<D>,
-    ) -> Result<Box<dyn Solver + 'a>, SimulationError> {
-        let dae = dae.ok_or_else(|| SimulationError::Solver("No DAE provided".to_owned()))?;
+    ) -> Result<Box<dyn Solver + 'a>, Error> {
+        let dae = dae.ok_or_else(|| Error::Solver("No DAE provided".to_owned()))?;
         let neq = dae.neq() as i64;
 
         unsafe {

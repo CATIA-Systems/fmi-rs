@@ -9,144 +9,55 @@ pub mod fmi2;
 pub mod fmi3;
 pub mod solver;
 
-use std::{ffi::NulError, path::PathBuf, slice::SliceIndex};
+use std::slice::SliceIndex;
 
 use approx::{relative_eq, relative_ne};
-use thiserror::Error;
 
-use crate::dae::DaeManifestError;
-#[cfg(feature = "zip")]
-use crate::{model_description::ModelDescriptionError, zip::ZipError};
-
-#[derive(Debug, Error)]
-pub enum SimulationError {
-    #[cfg(feature = "wasm")]
-    #[error("Wasm error: {0}")]
-    Wasm(#[from] wasmtime::Error),
-
-    #[error("Failed to load model description: {0}")]
-    ModelDescription(#[from] ModelDescriptionError),
-
-    #[error("Failed to load FMI-LS-DAE manifest: {0}")]
-    DaeManifest(#[from] DaeManifestError),
-
-    #[error("Failed to load platform binary '{path}': {source}")]
-    Library {
-        path: PathBuf,
-        source: libloading::Error,
-    },
-
-    #[error("Failed to load symbol '{name}' from platform binary: {source}")]
-    Symbol {
-        name: String,
-        source: libloading::Error,
-    },
-
-    #[error("Failed to open '{path}': {source}")]
-    Io {
-        path: PathBuf,
-        source: std::io::Error,
-    },
-
-    #[error("Failed to instantiate FMU")]
-    Instantiation,
-
-    #[error("FMI call failed with status {status}")]
-    FMICall { status: String },
-
-    #[error("Interface type not supported")]
-    InterfaceType,
-
-    #[error("Illegal simulation parameter: {0}")]
-    Parameter(String),
-
-    #[error("String contains a NUL byte: {0}")]
-    Nul(#[from] NulError),
-
-    #[error(
-        "The next event time ({next_event_time}) must be greater than the current time ({time}) at relative tolerance {relative_tolerance}"
-    )]
-    NextEventTime {
-        time: f64,
-        next_event_time: f64,
-        relative_tolerance: f64,
-    },
-
-    #[error("Failed to parse value: {0}")]
-    Parse(String),
-
-    #[error("Solver error: {0}")]
-    Solver(String),
-
-    #[cfg(feature = "zip")]
-    #[error("Failed to extract Zip archive: {0}")]
-    Zip(#[from] ZipError),
-
-    #[error("Index out of bounds")]
-    IndexOutOfBounds,
-}
-
-impl SimulationError {
-    /// Helper to easily wrap an IO error with its path
-    pub fn io(path: impl Into<std::path::PathBuf>) -> impl FnOnce(std::io::Error) -> Self {
-        let path = path.into();
-        move |source| SimulationError::Io { source, path }
-    }
-
-    pub fn fmi_call_failed(status: impl std::fmt::Debug) -> Self {
-        Self::FMICall {
-            status: format!("{status:?}"),
-        }
-    }
-}
+pub use crate::Error;
 
 pub trait SimulationSliceExt<T> {
-    fn try_get<I>(&self, index: I) -> Result<&I::Output, SimulationError>
+    fn try_get<I>(&self, index: I) -> Result<&I::Output, Error>
     where
         I: SliceIndex<[T]>;
 
-    fn try_get_mut<I>(&mut self, index: I) -> Result<&mut I::Output, SimulationError>
+    fn try_get_mut<I>(&mut self, index: I) -> Result<&mut I::Output, Error>
     where
         I: SliceIndex<[T]>;
 
-    fn set(&mut self, index: usize, value: T) -> Result<(), SimulationError>;
+    fn set(&mut self, index: usize, value: T) -> Result<(), Error>;
 }
 
 impl<T> SimulationSliceExt<T> for [T] {
-    fn try_get<I>(&self, index: I) -> Result<&I::Output, SimulationError>
+    fn try_get<I>(&self, index: I) -> Result<&I::Output, Error>
     where
         I: SliceIndex<[T]>,
     {
-        self.get(index).ok_or(SimulationError::IndexOutOfBounds)
+        self.get(index).ok_or(Error::IndexOutOfBounds)
     }
 
-    fn try_get_mut<I>(&mut self, index: I) -> Result<&mut I::Output, SimulationError>
+    fn try_get_mut<I>(&mut self, index: I) -> Result<&mut I::Output, Error>
     where
         I: SliceIndex<[T]>,
     {
-        self.get_mut(index).ok_or(SimulationError::IndexOutOfBounds)
+        self.get_mut(index).ok_or(Error::IndexOutOfBounds)
     }
 
-    fn set(&mut self, index: usize, value: T) -> Result<(), SimulationError> {
-        let slot = self
-            .get_mut(index)
-            .ok_or(SimulationError::IndexOutOfBounds)?;
+    fn set(&mut self, index: usize, value: T) -> Result<(), Error> {
+        let slot = self.get_mut(index).ok_or(Error::IndexOutOfBounds)?;
         *slot = value;
         Ok(())
     }
 }
 
-pub type SetTimeFn<'a> = Box<dyn Fn(f64) -> Result<(), SimulationError> + 'a>;
-pub type SetContinuousInputsFn<'a> = Box<dyn Fn(f64) -> Result<(), SimulationError> + 'a>;
-pub type GetEventIndicatorsFn<'a> = Box<dyn Fn(&mut [f64]) -> Result<(), SimulationError> + 'a>;
-pub type GetContinuousStatesFn<'a> = Box<dyn Fn(&mut [f64]) -> Result<(), SimulationError> + 'a>;
-pub type GetNominalsOfContinuousStatesFn<'a> =
-    Box<dyn Fn(&mut [f64]) -> Result<(), SimulationError> + 'a>;
-pub type GetContinuousStateDerivativesFn<'a> =
-    Box<dyn Fn(&mut [f64]) -> Result<(), SimulationError> + 'a>;
+pub type SetTimeFn<'a> = Box<dyn Fn(f64) -> Result<(), Error> + 'a>;
+pub type SetContinuousInputsFn<'a> = Box<dyn Fn(f64) -> Result<(), Error> + 'a>;
+pub type GetEventIndicatorsFn<'a> = Box<dyn Fn(&mut [f64]) -> Result<(), Error> + 'a>;
+pub type GetContinuousStatesFn<'a> = Box<dyn Fn(&mut [f64]) -> Result<(), Error> + 'a>;
+pub type GetNominalsOfContinuousStatesFn<'a> = Box<dyn Fn(&mut [f64]) -> Result<(), Error> + 'a>;
+pub type GetContinuousStateDerivativesFn<'a> = Box<dyn Fn(&mut [f64]) -> Result<(), Error> + 'a>;
 pub type GetDirectionalDerivativeFn<'a> =
-    Box<dyn Fn(&[u32], &[u32], &[f64], &mut [f64]) -> Result<(), SimulationError> + 'a>;
-pub type SetContinuousStatesFn<'a> = Box<dyn Fn(&[f64]) -> Result<(), SimulationError> + 'a>;
+    Box<dyn Fn(&[u32], &[u32], &[f64], &mut [f64]) -> Result<(), Error> + 'a>;
+pub type SetContinuousStatesFn<'a> = Box<dyn Fn(&[f64]) -> Result<(), Error> + 'a>;
 
 /// Approximate equality using both the absolute difference and relative based comparisons.
 pub fn relative_eq(lhs: f64, rhs: f64, relative_tolerance: f64) -> bool {
@@ -261,17 +172,17 @@ pub fn next_regular_point(
     start_time: f64,
     output_interval: f64,
     n_steps: i32,
-) -> Result<f64, SimulationError> {
+) -> Result<f64, Error> {
     if log_time_scale {
         if output_interval <= 1.0 {
-            Err(SimulationError::Parameter(format!(
+            Err(Error::Parameter(format!(
                 "Expected output_interval > 1 for logarithmic time scale but got {output_interval}"
             )))
         } else {
             Ok(start_time * output_interval.powi(n_steps.saturating_add(1)))
         }
     } else if output_interval <= 0.0 {
-        Err(SimulationError::Parameter(format!(
+        Err(Error::Parameter(format!(
             "Expected output_interval > 0 but got {output_interval}"
         )))
     } else {

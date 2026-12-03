@@ -1,7 +1,7 @@
 use crate::{
     model_description::fmi2::ModelDescription,
     sim::{
-        SimulationError,
+        Error,
         fmi2::{Trajectories, parse_variable_value},
     },
 };
@@ -35,15 +35,13 @@ pub fn write_csv<P: AsRef<Path>>(
 pub fn read_csv<R: Read>(
     reader: R,
     model_description: Arc<ModelDescription>,
-) -> Result<Trajectories, SimulationError> {
+) -> Result<Trajectories, Error> {
     let mut reader = csv::Reader::from_reader(reader);
 
     let headers = match reader.headers() {
         Ok(record) => record,
         Err(e) => {
-            return Err(SimulationError::Parse(format!(
-                "Failed to read headers. {e}"
-            )));
+            return Err(Error::Parse(format!("Failed to read headers. {e}")));
         }
     };
 
@@ -67,14 +65,14 @@ pub fn read_csv<R: Read>(
                 let next_time: f64 = it
                     .next()
                     .ok_or_else(|| {
-                        SimulationError::Parse(format!(
+                        Error::Parse(format!(
                             "Missing time value in row {}.",
                             i.saturating_add(2)
                         ))
                     })?
                     .parse()
                     .map_err(|e| {
-                        SimulationError::Parse(format!(
+                        Error::Parse(format!(
                             "Failed to parse time value '{}' in row {}: {}",
                             record.get(0).unwrap_or(""),
                             i.saturating_add(2),
@@ -86,7 +84,7 @@ pub fn read_csv<R: Read>(
 
                 for (j, (literal, variable_type)) in it.zip(variable_types.iter()).enumerate() {
                     row.push(parse_variable_value(variable_type, literal).map_err(|e| {
-                        SimulationError::Parse(format!(
+                        Error::Parse(format!(
                             "Failed to parse '{literal:?}' (row {}, column {}): {e}",
                             i.saturating_add(2),
                             j.saturating_add(2)
@@ -97,7 +95,7 @@ pub fn read_csv<R: Read>(
                 rows.push(row);
             }
             Err(e) => {
-                return Err(SimulationError::Parse(format!("Error reading input. {e}")));
+                return Err(Error::Parse(format!("Error reading input. {e}")));
             }
         }
     }
@@ -109,7 +107,7 @@ pub fn read_csv<R: Read>(
         rows,
     };
 
-    trajectories.validate().map_err(SimulationError::Parse)?;
+    trajectories.validate().map_err(Error::Parse)?;
 
     Ok(trajectories)
 }

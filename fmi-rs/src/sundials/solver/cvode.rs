@@ -1,8 +1,8 @@
 use crate::sim::solver::{Dae, Ode, Solver, SolverFactory};
 use crate::sim::{
-    GetContinuousStateDerivativesFn, GetContinuousStatesFn, GetDirectionalDerivativeFn,
+    Error, GetContinuousStateDerivativesFn, GetContinuousStatesFn, GetDirectionalDerivativeFn,
     GetEventIndicatorsFn, GetNominalsOfContinuousStatesFn, SetContinuousInputsFn,
-    SetContinuousStatesFn, SetTimeFn, SimulationError,
+    SetContinuousStatesFn, SetTimeFn,
 };
 use crate::sundials::cvode::CV_BDF;
 use crate::sundials::nvector_serial::{NV_DATA_S, NV_LENGTH_S};
@@ -34,10 +34,7 @@ macro_rules! expect_ok {
 macro_rules! expect_no_error {
     ($flag:expr, $message:expr) => {
         if $flag != 0 {
-            return Err(SimulationError::Solver(format!(
-                "{}: error code {}",
-                $message, $flag
-            )));
+            return Err(Error::Solver(format!("{}: error code {}", $message, $flag)));
         }
     };
 }
@@ -45,7 +42,7 @@ macro_rules! expect_no_error {
 macro_rules! expect_not_null {
     ($ptr:expr, $message:expr) => {
         if $ptr.is_null() {
-            return Err(SimulationError::Solver($message.into()));
+            return Err(Error::Solver($message.into()));
         }
     };
 }
@@ -70,7 +67,7 @@ impl SolverFactory for CVodeSolverFactory {
         relative_tolerance: f64,
         ode: T,
         _dae: Option<D>,
-    ) -> Result<Box<dyn Solver + 'a>, SimulationError> {
+    ) -> Result<Box<dyn Solver + 'a>, Error> {
         unsafe {
             let mut sunctx = std::ptr::null_mut();
 
@@ -164,7 +161,7 @@ impl SolverFactory for CVodeSolverFactory {
 }
 
 impl<T: Ode> Solver for CVodeSolver<T> {
-    fn reset(&mut self, time: f64) -> Result<(), SimulationError> {
+    fn reset(&mut self, time: f64) -> Result<(), Error> {
         unsafe {
             let x = (*self.x).as_mut();
             let abstol = (*self.abstol).as_mut();
@@ -188,14 +185,14 @@ impl<T: Ode> Solver for CVodeSolver<T> {
         Ok(())
     }
 
-    fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), SimulationError> {
+    fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), Error> {
         unsafe {
             let mut tret = 0.0;
 
             let flag = CVode(self.cvode_mem, next_time, self.x, &mut tret, CV_NORMAL);
 
             if flag < 0 {
-                return Err(SimulationError::Solver(format!("status {flag}")));
+                return Err(Error::Solver(format!("status {flag}")));
             }
 
             let x: &[f64] = if self.ode.nx() > 0 {

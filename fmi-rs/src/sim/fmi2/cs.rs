@@ -7,7 +7,7 @@ use crate::{
         types::{fmi2Status, fmi2StatusKind},
     },
     sim::{
-        SimulationError,
+        Error,
         fmi2::{
             SimulationSettings, call, input::StaticInput, read_initial_fmu_state,
             recorder::Recorder, set_start_values, write_final_fmu_state,
@@ -21,7 +21,7 @@ pub fn simulate(
     settings: &SimulationSettings,
     input: Option<Arc<StaticInput>>,
     recorder: Arc<Recorder>,
-) -> Result<(), SimulationError> {
+) -> Result<(), Error> {
     let start_time = settings.start_time;
     let stop_time = settings.stop_time;
     let set_stop_time = settings.set_stop_time;
@@ -29,7 +29,7 @@ pub fn simulate(
     let relative_tolerance = settings.tolerance;
 
     validate_simulation_steps(start_time, stop_time, output_interval, relative_tolerance)
-        .map_err(SimulationError::Parameter)?;
+        .map_err(Error::Parameter)?;
 
     let mut time = start_time;
 
@@ -37,13 +37,13 @@ pub fn simulate(
         .model_description
         .coSimulation
         .as_ref()
-        .ok_or(SimulationError::InterfaceType)?;
+        .ok_or(Error::InterfaceType)?;
 
     let can_handle_variable_communication_step_size =
         co_simulation.canHandleVariableCommunicationStepSize;
 
     let logger = Arc::new(if let Some(log_file) = &settings.log_file {
-        DefaultLogger::from_path(log_file).map_err(SimulationError::io(&log_file))?
+        DefaultLogger::from_path(log_file).map_err(Error::io(&log_file))?
     } else {
         DefaultLogger::default()
     });

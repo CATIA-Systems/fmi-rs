@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
 
-use crate::{fmi2, sim::SimulationError, zip::extract_zip_archive};
+use crate::{Error, fmi2, zip::extract_zip_archive};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -17,8 +17,8 @@ pub struct FMU2Builder {
 }
 
 impl FMU2Builder {
-    pub fn new<P: AsRef<Path>>(fmu_path: &P) -> Result<Self, SimulationError> {
-        let unzipdir = TempDir::new().map_err(SimulationError::io(fmu_path.as_ref()))?;
+    pub fn new<P: AsRef<Path>>(fmu_path: &P) -> Result<Self, Error> {
+        let unzipdir = TempDir::new().map_err(Error::io(fmu_path.as_ref()))?;
 
         extract_zip_archive(fmu_path, &unzipdir)?;
 
@@ -51,14 +51,10 @@ impl FMU2Builder {
         self
     }
 
-    pub fn instantiate_me(
-        &self,
-        instanceName: &str,
-    ) -> Result<Arc<fmi2::FMU2<fmi2::ME>>, SimulationError> {
+    pub fn instantiate_me(&self, instanceName: &str) -> Result<Arc<fmi2::FMU2<fmi2::ME>>, Error> {
         if let Some(me) = &self.model_description.modelExchange {
             let logger = Arc::new(if let Some(log_file) = &self.logFile {
-                fmi2::log::DefaultLogger::from_path(log_file)
-                    .map_err(SimulationError::io(&log_file))?
+                fmi2::log::DefaultLogger::from_path(log_file).map_err(Error::io(&log_file))?
             } else {
                 fmi2::log::DefaultLogger::default()
             });
@@ -75,18 +71,14 @@ impl FMU2Builder {
                 !me.canNotUseMemoryManagementFunctions,
             )
         } else {
-            Err(SimulationError::InterfaceType)
+            Err(Error::InterfaceType)
         }
     }
 
-    pub fn instantiate_cs(
-        &self,
-        instanceName: &str,
-    ) -> Result<Arc<fmi2::FMU2<fmi2::CS>>, SimulationError> {
+    pub fn instantiate_cs(&self, instanceName: &str) -> Result<Arc<fmi2::FMU2<fmi2::CS>>, Error> {
         if let Some(cs) = &self.model_description.coSimulation {
             let logger = Arc::new(if let Some(log_file) = &self.logFile {
-                fmi2::log::DefaultLogger::from_path(log_file)
-                    .map_err(SimulationError::io(&log_file))?
+                fmi2::log::DefaultLogger::from_path(log_file).map_err(Error::io(&log_file))?
             } else {
                 fmi2::log::DefaultLogger::default()
             });
@@ -103,7 +95,7 @@ impl FMU2Builder {
                 !cs.canNotUseMemoryManagementFunctions,
             )
         } else {
-            Err(SimulationError::InterfaceType)
+            Err(Error::InterfaceType)
         }
     }
 }

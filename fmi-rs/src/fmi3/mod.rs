@@ -12,9 +12,9 @@ pub mod types;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
+use crate::Error;
 use crate::fmi3::log::Logger;
 use crate::log_call;
-use crate::sim::SimulationError::{self};
 use std::path::Path;
 use std::ptr::{self};
 use std::sync::Arc;
@@ -49,7 +49,7 @@ pub trait Implementation {
         visible: bool,
         loggingOn: bool,
         logger: Arc<dyn Logger>,
-    ) -> Result<Arc<dyn Instance>, SimulationError>;
+    ) -> Result<Arc<dyn Instance>, Error>;
 
     fn instantiateCoSimulation(
         &self,
@@ -62,7 +62,7 @@ pub trait Implementation {
         earlyReturnAllowed: bool,
         requiredIntermediateVariables: &[fmi3ValueReference],
         logger: Arc<dyn Logger>,
-    ) -> Result<Arc<dyn Instance>, SimulationError>;
+    ) -> Result<Arc<dyn Instance>, Error>;
 }
 
 pub trait Instance {
@@ -513,7 +513,7 @@ impl FMU3 {
         loggingOn: bool,
         logger: Arc<dyn Logger>,
         logCalls: bool,
-    ) -> Result<Arc<FMU3>, SimulationError> {
+    ) -> Result<Arc<FMU3>, Error> {
         let instance = implementation.instantiateModelExchange(
             instanceName,
             instantiationToken,
@@ -554,7 +554,7 @@ impl FMU3 {
         logger: Arc<dyn Logger>,
         logCalls: bool,
         intermediateUpdateHandler: Option<Box<dyn IntermediateUpdateHandler>>,
-    ) -> Result<Arc<FMU3>, SimulationError> {
+    ) -> Result<Arc<FMU3>, Error> {
         let (requiredIntermediateVariables, _intermediate_update) =
             if let Some(handler) = intermediateUpdateHandler.as_ref() {
                 (

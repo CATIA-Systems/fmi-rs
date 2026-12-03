@@ -4,7 +4,7 @@ use crate::{
     fmi3::FMU3,
     model_description::fmi3::{Dimension, VariableType},
     sim::{
-        SimulationError,
+        Error,
         fmi3::{Trajectories, VariableValue, call},
     },
 };
@@ -23,7 +23,7 @@ impl Recorder {
         }
     }
 
-    pub fn update_sizes(&self, fmu: &FMU3) -> Result<(), SimulationError> {
+    pub fn update_sizes(&self, fmu: &FMU3) -> Result<(), Error> {
         let mut sizes = self.sizes.borrow_mut();
 
         sizes.clear();
@@ -48,7 +48,7 @@ impl Recorder {
         Ok(())
     }
 
-    pub fn sample(&self, time: f64, fmu: &FMU3) -> Result<(), SimulationError> {
+    pub fn sample(&self, time: f64, fmu: &FMU3) -> Result<(), Error> {
         if self.sizes.borrow().is_empty() {
             self.update_sizes(fmu)?;
         }
@@ -61,7 +61,7 @@ impl Recorder {
 
         for (i, variable) in trajectories.variables().enumerate() {
             let size = self.sizes.borrow().get(i).copied().ok_or_else(|| {
-                SimulationError::Parameter(format!("Missing size for recorded variable {i}"))
+                Error::Parameter(format!("Missing size for recorded variable {i}"))
             })?;
 
             let value_references = [variable.valueReference];

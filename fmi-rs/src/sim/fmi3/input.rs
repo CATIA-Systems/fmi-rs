@@ -4,17 +4,17 @@ use crate::{
     fmi3::{FMU3, types::fmi3Status},
     model_description::fmi3::Variability,
     sim::{
-        SimulationError, SimulationSliceExt,
+        Error, SimulationSliceExt,
         fmi3::{Trajectories, VariableValue, set_variable_value},
         relative_ge, relative_gt,
     },
 };
 
-fn call(status: fmi3Status) -> Result<fmi3Status, SimulationError> {
+fn call(status: fmi3Status) -> Result<fmi3Status, Error> {
     if matches!(status, fmi3Status::Ok | fmi3Status::Warning) {
         Ok(status)
     } else {
-        Err(SimulationError::fmi_call_failed(status))
+        Err(Error::fmi_call_failed(status))
     }
 }
 
@@ -69,7 +69,7 @@ impl StaticInput {
         None
     }
 
-    pub fn set_discrete_inputs(&self, time: f64, fmu: &FMU3) -> Result<(), SimulationError> {
+    pub fn set_discrete_inputs(&self, time: f64, fmu: &FMU3) -> Result<(), Error> {
         if self.trajectories.time.is_empty() {
             return Ok(());
         }
@@ -104,7 +104,7 @@ impl StaticInput {
         time: f64,
         after_event: bool,
         fmu: &FMU3,
-    ) -> Result<(), SimulationError> {
+    ) -> Result<(), Error> {
         if self.trajectories.time.is_empty() {
             return Ok(());
         }
@@ -176,7 +176,7 @@ impl StaticInput {
                     }
                 }
                 _ => {
-                    return Err(SimulationError::Parameter(
+                    return Err(Error::Parameter(
                         "Illegal type for continuous input".to_owned(),
                     ));
                 }

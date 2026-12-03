@@ -8,9 +8,7 @@ use crate::model_description::ModelDescriptionError;
 use crate::platform_binary_path;
 use crate::sim::fmi3::{SimulationSettings, call, set_start_values};
 use crate::sim::solver::{Dae, Ode, SolverFactory};
-use crate::sim::{
-    SimulationError, SimulationSliceExt, next_communication_point, next_regular_point,
-};
+use crate::sim::{Error, SimulationSliceExt, next_communication_point, next_regular_point};
 use crate::{
     fmi3::{FMU3, types::*},
     sim::{
@@ -24,7 +22,7 @@ pub fn simulate<S: SolverFactory>(
     solver_factory: &S,
     input: Option<Arc<StaticInput>>,
     recorder: Arc<Recorder>,
-) -> Result<(), SimulationError> {
+) -> Result<(), Error> {
     let start_time = settings.start_time;
     let stop_time = settings.stop_time;
     let set_stop_time = settings.set_stop_time;
@@ -36,12 +34,12 @@ pub fn simulate<S: SolverFactory>(
         .model_description
         .modelExchange
         .as_ref()
-        .ok_or(SimulationError::InterfaceType)?;
+        .ok_or(Error::InterfaceType)?;
 
     let needs_completed_integrator_step = model_exchange.needsCompletedIntegratorStep;
 
     let logger = Arc::new(if let Some(log_file) = &settings.log_file {
-        DefaultLogger::from_path(log_file).map_err(SimulationError::io(&log_file))?
+        DefaultLogger::from_path(log_file).map_err(Error::io(&log_file))?
     } else {
         DefaultLogger::default()
     });
@@ -233,7 +231,7 @@ pub fn simulate<S: SolverFactory>(
                 if let Some(next_event_time) = next_event_time
                     && relative_le(next_event_time, time, relative_tolerance)
                 {
-                    return Err(SimulationError::NextEventTime {
+                    return Err(Error::NextEventTime {
                         time,
                         next_event_time,
                         relative_tolerance,
@@ -274,7 +272,7 @@ pub struct Ode3 {
 macro_rules! expect_ok {
     ($result:expr) => {
         if $result != fmi3Status::Ok {
-            return Err(SimulationError::fmi_call_failed($result));
+            return Err(Error::fmi_call_failed($result));
         }
     };
 }
@@ -288,13 +286,13 @@ impl Ode for Ode3 {
         self.nz
     }
 
-    fn init(&self, x: &mut [f64], nominals: &mut [f64]) -> Result<(), SimulationError> {
+    fn init(&self, x: &mut [f64], nominals: &mut [f64]) -> Result<(), Error> {
         expect_ok!(self.fmu.getContinuousStates(x));
         expect_ok!(self.fmu.getNominalsOfContinuousStates(nominals));
         Ok(())
     }
 
-    fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), SimulationError> {
+    fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error> {
         expect_ok!(self.fmu.setTime(time));
 
         if let Some(input) = &self.input {
@@ -309,7 +307,7 @@ impl Ode for Ode3 {
         Ok(())
     }
 
-    fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), SimulationError> {
+    fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error> {
         if self.nz > 0 {
             expect_ok!(self.fmu.setTime(time));
             expect_ok!(self.fmu.setContinuousStates(x));
@@ -322,7 +320,7 @@ impl Ode for Ode3 {
         self.supports_jacobian
     }
 
-    fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), SimulationError> {
+    fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), Error> {
         expect_ok!(self.fmu.setTime(time));
 
         if let Some(input) = &self.input {
@@ -353,7 +351,7 @@ fn create_ode(
     settings: &SimulationSettings,
     input: Option<Arc<StaticInput>>,
     fmu: Arc<FMU3>,
-) -> Result<Ode3, SimulationError> {
+) -> Result<Ode3, Error> {
     let mut nx = 0;
     let mut nz = 0;
 
@@ -367,7 +365,7 @@ fn create_ode(
         .model_description
         .modelExchange
         .as_ref()
-        .ok_or(SimulationError::InterfaceType)?
+        .ok_or(Error::InterfaceType)?
         .providesDirectionalDerivatives;
 
     for unknown in &settings.model_description.derivatives {
@@ -414,7 +412,7 @@ impl Dae3 {
         known_vrs: Vec<fmi3ValueReference>,
         unknown_vrs: Vec<fmi3ValueReference>,
         algebraic_variable_nominals: Vec<fmi3Float64>,
-    ) -> Result<Self, SimulationError> {
+    ) -> Result<Self, Error> {
         let mut nx = 0;
         expect_ok!(fmu.getNumberOfContinuousStates(&mut nx));
 
@@ -451,7 +449,7 @@ impl Dae for Dae3 {
         knowns: &mut [f64],
         nominals: &mut [f64],
         unknowns: &mut [f64],
-    ) -> Result<(), SimulationError> {
+    ) -> Result<(), Error> {
         expect_ok!(self.fmu.getFloat64(&self.known_vrs, knowns));
         expect_ok!(self.fmu.getFloat64(&self.unknown_vrs, unknowns));
         let continuous_state_nominals = nominals.try_get_mut(0..self.nx)?;
@@ -471,7 +469,7 @@ impl Dae for Dae3 {
         knowns: &[f64],
         unknowns: &[f64],
         residuals: &mut [f64],
-    ) -> Result<(), SimulationError> {
+    ) -> Result<(), Error> {
         expect_ok!(self.fmu.setTime(time));
 
         if let Some(input) = &self.input {
@@ -489,7 +487,7 @@ impl Dae for Dae3 {
         Ok(())
     }
 
-    fn root(&self, time: f64, knowns: &[f64], z: &mut [f64]) -> Result<(), SimulationError> {
+    fn root(&self, time: f64, knowns: &[f64], z: &mut [f64]) -> Result<(), Error> {
         expect_ok!(self.fmu.setTime(time));
         if let Some(input) = &self.input {
             input.set_continuous_inputs(time, true, &self.fmu)?;
@@ -499,13 +497,7 @@ impl Dae for Dae3 {
         Ok(())
     }
 
-    fn jacobian(
-        &self,
-        time: f64,
-        knowns: &[f64],
-        alpha: f64,
-        J: &mut [f64],
-    ) -> Result<(), SimulationError> {
+    fn jacobian(&self, time: f64, knowns: &[f64], alpha: f64, J: &mut [f64]) -> Result<(), Error> {
         expect_ok!(self.fmu.setTime(time));
 
         if let Some(input) = &self.input {
@@ -544,7 +536,7 @@ fn create_dae(
     settings: &SimulationSettings,
     input: Option<Arc<StaticInput>>,
     fmu: Arc<FMU3>,
-) -> Result<(Dae3, Vec<u32>), SimulationError> {
+) -> Result<(Dae3, Vec<u32>), Error> {
     let dae_manifest_path = settings
         .unzipdir
         .join("extra")
@@ -569,7 +561,7 @@ fn create_dae(
                 .variableType
                 .derivative()
                 .ok_or_else(|| {
-                    SimulationError::Parameter(format!(
+                    Error::Parameter(format!(
                         "Variable '{}' is missing the derivative attribute",
                         derivative_variable.name
                     ))

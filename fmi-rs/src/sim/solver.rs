@@ -1,13 +1,13 @@
-use crate::sim::{SimulationError, relative_eq};
+use crate::{Error, sim::relative_eq};
 
 pub trait Ode {
     fn nx(&self) -> usize;
     fn nz(&self) -> usize;
-    fn init(&self, x: &mut [f64], nominals: &mut [f64]) -> Result<(), SimulationError>;
-    fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), SimulationError>;
-    fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), SimulationError>;
+    fn init(&self, x: &mut [f64], nominals: &mut [f64]) -> Result<(), Error>;
+    fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error>;
+    fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error>;
     fn supports_jacobian(&self) -> bool;
-    fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), SimulationError>;
+    fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), Error>;
 }
 
 pub trait Dae {
@@ -19,22 +19,16 @@ pub trait Dae {
         knowns: &mut [f64],
         nominals: &mut [f64],
         unknowns: &mut [f64],
-    ) -> Result<(), SimulationError>;
+    ) -> Result<(), Error>;
     fn residuals(
         &self,
         time: f64,
         knowns: &[f64],
         unknowns: &[f64],
         residuals: &mut [f64],
-    ) -> Result<(), SimulationError>;
-    fn root(&self, time: f64, knowns: &[f64], z: &mut [f64]) -> Result<(), SimulationError>;
-    fn jacobian(
-        &self,
-        time: f64,
-        knowns: &[f64],
-        alpha: f64,
-        J: &mut [f64],
-    ) -> Result<(), SimulationError>;
+    ) -> Result<(), Error>;
+    fn root(&self, time: f64, knowns: &[f64], z: &mut [f64]) -> Result<(), Error>;
+    fn jacobian(&self, time: f64, knowns: &[f64], alpha: f64, J: &mut [f64]) -> Result<(), Error>;
 }
 
 pub struct DummyDae;
@@ -57,8 +51,8 @@ impl Dae for DummyDae {
         _knowns: &mut [f64],
         _nominals: &mut [f64],
         _unknowns: &mut [f64],
-    ) -> Result<(), SimulationError> {
-        Err(SimulationError::Parameter("Not implemented".to_owned()))
+    ) -> Result<(), Error> {
+        Err(Error::Parameter("Not implemented".to_owned()))
     }
 
     fn residuals(
@@ -67,12 +61,12 @@ impl Dae for DummyDae {
         _knowns: &[f64],
         _unknowns: &[f64],
         _residuals: &mut [f64],
-    ) -> Result<(), SimulationError> {
-        Err(SimulationError::Parameter("Not implemented".to_owned()))
+    ) -> Result<(), Error> {
+        Err(Error::Parameter("Not implemented".to_owned()))
     }
 
-    fn root(&self, _time: f64, _knowns: &[f64], _z: &mut [f64]) -> Result<(), SimulationError> {
-        Err(SimulationError::Parameter("Not implemented".to_owned()))
+    fn root(&self, _time: f64, _knowns: &[f64], _z: &mut [f64]) -> Result<(), Error> {
+        Err(Error::Parameter("Not implemented".to_owned()))
     }
 
     fn jacobian(
@@ -81,14 +75,14 @@ impl Dae for DummyDae {
         _knowns: &[f64],
         _alpha: f64,
         _J: &mut [f64],
-    ) -> Result<(), SimulationError> {
-        Err(SimulationError::Parameter("Not implemented".to_owned()))
+    ) -> Result<(), Error> {
+        Err(Error::Parameter("Not implemented".to_owned()))
     }
 }
 
 pub trait Solver {
-    fn reset(&mut self, time: f64) -> Result<(), SimulationError>;
-    fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), SimulationError>;
+    fn reset(&mut self, time: f64) -> Result<(), Error>;
+    fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), Error>;
 }
 
 pub trait SolverFactory {
@@ -98,7 +92,7 @@ pub trait SolverFactory {
         relative_tolerance: f64,
         ode: O,
         dae: Option<D>,
-    ) -> Result<Box<dyn Solver + 'a>, SimulationError>;
+    ) -> Result<Box<dyn Solver + 'a>, Error>;
 }
 
 pub struct ForwardEuler<T: Ode> {
@@ -125,7 +119,7 @@ impl SolverFactory for ForwardEulerFactory {
         relative_tolerance: f64,
         ode: O,
         _dae: Option<D>,
-    ) -> Result<Box<dyn Solver + 'a>, SimulationError> {
+    ) -> Result<Box<dyn Solver + 'a>, Error> {
         let nx = ode.nx();
         let nz = ode.nz();
 
@@ -156,7 +150,7 @@ impl SolverFactory for ForwardEulerFactory {
 }
 
 impl<T: Ode> ForwardEuler<T> {
-    fn do_fixed_step(&mut self) -> Result<(f64, bool), SimulationError> {
+    fn do_fixed_step(&mut self) -> Result<(f64, bool), Error> {
         let time = self.start_time + self.n_steps as f64 * self.fixed_step_size;
 
         self.ode.f(time, &self.x, &mut self.der_x)?;
@@ -185,7 +179,7 @@ impl<T: Ode> ForwardEuler<T> {
 }
 
 impl<T: Ode> Solver for ForwardEuler<T> {
-    fn reset(&mut self, time: f64) -> Result<(), SimulationError> {
+    fn reset(&mut self, time: f64) -> Result<(), Error> {
         self.start_time = time;
         self.n_steps = 0;
         self.ode.init(&mut self.x, &mut self.nominals)?;
@@ -194,7 +188,7 @@ impl<T: Ode> Solver for ForwardEuler<T> {
         Ok(())
     }
 
-    fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), SimulationError> {
+    fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), Error> {
         let mut time = self.start_time + self.n_steps as f64 * self.fixed_step_size;
 
         if next_time - time < self.fixed_step_size
@@ -204,7 +198,7 @@ impl<T: Ode> Solver for ForwardEuler<T> {
                 self.relative_tolerance,
             )
         {
-            return Err(SimulationError::Parameter(format!(
+            return Err(Error::Parameter(format!(
                 "Next time ({next_time}) is too close to current time ({time})"
             )));
         }

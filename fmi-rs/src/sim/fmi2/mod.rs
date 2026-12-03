@@ -7,6 +7,7 @@ pub mod me;
 pub mod recorder;
 
 use crate::{
+    Error,
     fmi2::{
         FMU2,
         types::{
@@ -14,7 +15,6 @@ use crate::{
         },
     },
     model_description::fmi2::{ModelDescription, ScalarVariable, VariableType},
-    sim::SimulationError,
 };
 
 use std::{collections::HashMap, fs, ptr, sync::Arc};
@@ -168,35 +168,35 @@ impl Trajectories {
     }
 }
 
-fn call(status: fmi2Status) -> Result<fmi2Status, SimulationError> {
+fn call(status: fmi2Status) -> Result<fmi2Status, Error> {
     if matches!(status, fmi2Status::Ok | fmi2Status::Warning) {
         Ok(status)
     } else {
-        Err(SimulationError::fmi_call_failed(status))
+        Err(Error::fmi_call_failed(status))
     }
 }
 
-pub fn parse_boolean(literal: &str) -> Result<fmi2Boolean, SimulationError> {
+pub fn parse_boolean(literal: &str) -> Result<fmi2Boolean, Error> {
     match literal {
         "true" | "1" => Ok(fmi2True),
         "false" | "0" => Ok(fmi2False),
-        _ => Err(SimulationError::Parse(format!(
-            "Invalid Boolean literal: {literal}"
-        ))),
+        _ => Err(Error::Parse(format!("Invalid Boolean literal: {literal}"))),
     }
 }
 
 pub fn parse_variable_value(
     variable_type: &VariableType,
     literal: &str,
-) -> Result<VariableValue, SimulationError> {
+) -> Result<VariableValue, Error> {
     match variable_type {
-        VariableType::Real { .. } => Ok(VariableValue::Real(literal.parse().map_err(|e| {
-            SimulationError::Parse(format!("Invalid Real literal '{literal}': {e}"))
-        })?)),
+        VariableType::Real { .. } => {
+            Ok(VariableValue::Real(literal.parse().map_err(|e| {
+                Error::Parse(format!("Invalid Real literal '{literal}': {e}"))
+            })?))
+        }
         VariableType::Integer { .. } | VariableType::Enumeration { .. } => {
             Ok(VariableValue::Integer(literal.parse().map_err(|e| {
-                SimulationError::Parse(format!("Invalid Integer literal '{literal}' {e}"))
+                Error::Parse(format!("Invalid Integer literal '{literal}' {e}"))
             })?))
         }
         VariableType::Boolean { .. } => Ok(VariableValue::Boolean(parse_boolean(literal)?)),
@@ -208,7 +208,7 @@ pub fn set_variable_value<T>(
     fmu: &FMU2<T>,
     value_reference: fmi2ValueReference,
     value: &VariableValue,
-) -> Result<fmi2Status, SimulationError> {
+) -> Result<fmi2Status, Error> {
     match value {
         VariableValue::Real(value) => call(fmu.setReal(&[value_reference], &[*value])),
         VariableValue::Integer(value) => call(fmu.setInteger(&[value_reference], &[*value])),
@@ -221,7 +221,7 @@ fn set_start_values<T>(
     start_values: &Vec<(String, String)>,
     model_description: &ModelDescription,
     fmu: &FMU2<T>,
-) -> Result<fmi2Status, SimulationError> {
+) -> Result<fmi2Status, Error> {
     let variable_map: HashMap<&str, &ScalarVariable> = model_description
         .modelVariables
         .iter()
@@ -237,7 +237,7 @@ fn set_start_values<T>(
                     set_variable_value(fmu, variable.valueReference, &value)?;
                 }
                 Err(e) => {
-                    return Err(SimulationError::Parse(format!(
+                    return Err(Error::Parse(format!(
                         "Invalid value {literal:?} for variable {var_name:?}. {e}"
                     )));
                 }
@@ -256,14 +256,14 @@ fn set_start_values<T>(
         let message = format!(
             "The start values for the following variables could not be set because they don't exist in the model description: {variable_names}."
         );
-        return Err(SimulationError::Parameter(message));
+        return Err(Error::Parameter(message));
     }
 
     Ok(fmi2Status::Ok)
 }
 
-fn read_initial_fmu_state<I>(fmu: &FMU2<I>, path: &Path) -> Result<(), SimulationError> {
-    let serialized_state = fs::read(path).map_err(SimulationError::io(&path))?;
+fn read_initial_fmu_state<I>(fmu: &FMU2<I>, path: &Path) -> Result<(), Error> {
+    let serialized_state = fs::read(path).map_err(Error::io(&path))?;
     let mut fmu_state = ptr::null_mut();
 
     call(fmu.deSerializeFMUstate(&serialized_state, &mut fmu_state))?;
@@ -272,7 +272,7 @@ fn read_initial_fmu_state<I>(fmu: &FMU2<I>, path: &Path) -> Result<(), Simulatio
     Ok(())
 }
 
-fn write_final_fmu_state<I>(fmu: &FMU2<I>, path: &Path) -> Result<(), SimulationError> {
+fn write_final_fmu_state<I>(fmu: &FMU2<I>, path: &Path) -> Result<(), Error> {
     let mut fmu_state = ptr::null_mut();
     call(fmu.getFMUstate(&mut fmu_state))?;
 
@@ -282,7 +282,7 @@ fn write_final_fmu_state<I>(fmu: &FMU2<I>, path: &Path) -> Result<(), Simulation
     let mut serialized_state = vec![0; size];
     call(fmu.serializeFMUstate(fmu_state, &mut serialized_state))?;
 
-    fs::write(path, &serialized_state).map_err(SimulationError::io(&path))?;
+    fs::write(path, &serialized_state).map_err(Error::io(&path))?;
 
     Ok(())
 }
