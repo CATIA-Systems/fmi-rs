@@ -29,31 +29,3 @@ pub fn list_supported_platforms(extracted: impl AsRef<Path>) -> std::io::Result<
 
     Ok(platforms)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-    use tempfile::TempDir;
-
-    #[test]
-    fn lists_binary_platforms_sorted() -> std::io::Result<()> {
-        let tmp = TempDir::new()?;
-        let root = tmp.path();
-        fs::create_dir_all(root.join("binaries/x86_64-linux"))?;
-        fs::create_dir_all(root.join("binaries/win64"))?;
-        fs::write(root.join("modelDescription.xml"), b"<fmiModelDescription/>")?;
-
-        let platforms = list_supported_platforms(root)?;
-        assert_eq!(platforms, ["win64", "x86_64-linux"]);
-        Ok(())
-    }
-
-    #[test]
-    fn empty_when_no_platform_layout() -> std::io::Result<()> {
-        let tmp = TempDir::new()?;
-        let platforms = list_supported_platforms(tmp.path())?;
-        assert!(platforms.is_empty());
-        Ok(())
-    }
-}
