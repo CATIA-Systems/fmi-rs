@@ -323,8 +323,10 @@ impl<'a> Ode for Ode2<'a> {
     }
 
     fn init(&self, x: &mut [f64], nominals: &mut [f64]) -> Result<(), Error> {
-        expect_ok!(self.fmu.getContinuousStates(x));
-        expect_ok!(self.fmu.getNominalsOfContinuousStates(nominals));
+        if self.nx > 0 {
+            expect_ok!(self.fmu.getContinuousStates(x));
+            expect_ok!(self.fmu.getNominalsOfContinuousStates(nominals));
+        }
         Ok(())
     }
 
@@ -345,7 +347,9 @@ impl<'a> Ode for Ode2<'a> {
     fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error> {
         if self.nz > 0 {
             expect_ok!(self.fmu.setTime(time));
-            expect_ok!(self.fmu.setContinuousStates(x));
+            if self.nx > 0 {
+                expect_ok!(self.fmu.setContinuousStates(x));
+            }
             expect_ok!(self.fmu.getEventIndicators(z));
         }
         Ok(())

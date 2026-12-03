@@ -287,8 +287,10 @@ impl Ode for Ode3 {
     }
 
     fn init(&self, x: &mut [f64], nominals: &mut [f64]) -> Result<(), Error> {
-        expect_ok!(self.fmu.getContinuousStates(x));
-        expect_ok!(self.fmu.getNominalsOfContinuousStates(nominals));
+        if self.nx > 0 {
+            expect_ok!(self.fmu.getContinuousStates(x));
+            expect_ok!(self.fmu.getNominalsOfContinuousStates(nominals));
+        }
         Ok(())
     }
 
@@ -306,12 +308,14 @@ impl Ode for Ode3 {
 
         Ok(())
     }
-
+    
     fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error> {
         if self.nz > 0 {
             expect_ok!(self.fmu.setTime(time));
-            expect_ok!(self.fmu.setContinuousStates(x));
-            expect_ok!(self.fmu.getEventIndicators(z));
+            if self.nx > 0 {
+                expect_ok!(self.fmu.setContinuousStates(x));
+                expect_ok!(self.fmu.getEventIndicators(z));
+            }
         }
         Ok(())
     }
