@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::str::FromStr;
 
 use crate::{
@@ -40,6 +41,34 @@ impl ValidationReport {
     }
 }
 
+/// Split a span into per-line segments so `annotate-snippets` can elide long lines with `...`.
+fn split_range_by_line(source: &str, range: &Range<usize>) -> Vec<Range<usize>> {
+    let start = range.start.min(source.len());
+    let end = range.end.min(source.len());
+    if start >= end {
+        return vec![];
+    }
+
+    let segment = &source[start..end];
+    if !segment.contains('\n') {
+        return vec![range.clone()];
+    }
+
+    let mut spans = vec![];
+    let mut line_start = start;
+    for (relative, _) in segment.match_indices('\n') {
+        let line_end = start + relative;
+        if line_end > line_start {
+            spans.push(line_start..line_end);
+        }
+        line_start = start + relative + 1;
+    }
+    if line_start < end {
+        spans.push(line_start..end);
+    }
+    spans
+}
+
 fn render_xml_error(
     source: &str,
     err: &ValidationError,
@@ -48,12 +77,18 @@ fn render_xml_error(
 ) -> String {
     let mut snippet = Snippet::source(source);
 
-    if !err.range.is_empty() {
+    let ranges: Vec<Range<usize>> = err
+        .range
+        .iter()
+        .flat_map(|range| split_range_by_line(source, range))
+        .collect();
+
+    if !ranges.is_empty() {
         snippet = snippet.path("modelDescription.xml");
     }
 
-    for range in &err.range {
-        snippet = snippet.annotation(AnnotationKind::Primary.span(range.clone()));
+    for range in ranges {
+        snippet = snippet.annotation(AnnotationKind::Primary.span(range));
     }
 
     let report = &[Level::ERROR.primary_title(&err.message).element(snippet)];
