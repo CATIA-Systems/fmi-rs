@@ -49,7 +49,9 @@ fn split_range_by_line(source: &str, range: &Range<usize>) -> Vec<Range<usize>> 
         return vec![];
     }
 
-    let segment = &source[start..end];
+    let Some(segment) = source.get(start..end) else {
+        return vec![];
+    };
     if !segment.contains('\n') {
         return vec![range.clone()];
     }
@@ -57,11 +59,11 @@ fn split_range_by_line(source: &str, range: &Range<usize>) -> Vec<Range<usize>> 
     let mut spans = vec![];
     let mut line_start = start;
     for (relative, _) in segment.match_indices('\n') {
-        let line_end = start + relative;
+        let line_end = start.saturating_add(relative);
         if line_end > line_start {
             spans.push(line_start..line_end);
         }
-        line_start = start + relative + 1;
+        line_start = start.saturating_add(relative).saturating_add(1);
     }
     if line_start < end {
         spans.push(line_start..end);
