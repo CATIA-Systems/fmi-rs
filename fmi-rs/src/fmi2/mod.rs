@@ -341,7 +341,7 @@ impl<T> FMU2<T> {
             mut_fmu.component = component;
             Ok(fmu)
         } else {
-            Err(SimulationError::FMICall)
+            Err(SimulationError::Instantiation)
         }
     }
 

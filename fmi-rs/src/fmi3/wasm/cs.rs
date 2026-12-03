@@ -184,7 +184,7 @@ impl Implementation for WasmLibrary {
                 earlyReturnAllowed,
                 requiredIntermediateVariables,
             )?
-            .ok_or(SimulationError::FMICall)?;
+            .ok_or(SimulationError::Instantiation)?;
 
         #[allow(clippy::arc_with_non_send_sync)]
         Ok(Arc::new(WasmBackend {

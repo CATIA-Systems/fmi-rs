@@ -143,7 +143,7 @@ impl Implementation for WasmLibrary {
                 visible,
                 loggingOn,
             )?
-            .ok_or(SimulationError::FMICall)?;
+            .ok_or(SimulationError::Instantiation)?;
 
         #[allow(clippy::arc_with_non_send_sync)]
         Ok(Arc::new(WasmInstance {

@@ -426,7 +426,7 @@ impl Implementation for Arc<NativeLibrary> {
         };
 
         if instance.is_null() {
-            Err(SimulationError::FMICall)
+            Err(SimulationError::Instantiation)
         } else {
             let native_instance_ptr = instanceEnvironment as *mut NativeInstance;
             let mut_native_instance: &mut NativeInstance = unsafe { &mut *native_instance_ptr };
@@ -475,7 +475,7 @@ impl Implementation for Arc<NativeLibrary> {
         };
 
         if instance.is_null() {
-            Err(SimulationError::FMICall)
+            Err(SimulationError::Instantiation)
         } else {
             let native_instance_ptr = instanceEnvironment as *mut NativeInstance;
             let mut_native_instance: &mut NativeInstance = unsafe { &mut *native_instance_ptr };

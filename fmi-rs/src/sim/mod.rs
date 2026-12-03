@@ -48,6 +48,9 @@ pub enum SimulationError {
         source: std::io::Error,
     },
 
+    #[error("Failed to instantiate FMU")]
+    Instantiation,
+
     #[error("FMI call failed")]
     FMICall,
 
