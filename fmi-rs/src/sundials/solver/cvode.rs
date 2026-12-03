@@ -257,7 +257,7 @@ extern "C" fn g<T: Ode>(
 
         let ode: &mut T = &mut *(user_data as *mut T);
 
-        let y_slice = (*y).as_mut();
+        let y_slice = if ode.nx() > 0 { (*y).as_mut() } else { &mut [] };
         let gout_slice = from_raw_parts_mut(gout, ode.nz());
 
         ode.g(t, y_slice, gout_slice).map_or(-1, |_| 0)
