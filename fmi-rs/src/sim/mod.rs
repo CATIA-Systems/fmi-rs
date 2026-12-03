@@ -51,8 +51,8 @@ pub enum SimulationError {
     #[error("Failed to instantiate FMU")]
     Instantiation,
 
-    #[error("FMI call failed")]
-    FMICall,
+    #[error("FMI call failed with status {status}")]
+    FMICall { status: String },
 
     #[error("Interface type not supported")]
     InterfaceType,
@@ -91,6 +91,12 @@ impl SimulationError {
     pub fn io(path: impl Into<std::path::PathBuf>) -> impl FnOnce(std::io::Error) -> Self {
         let path = path.into();
         move |source| SimulationError::Io { source, path }
+    }
+
+    pub fn fmi_call_failed(status: impl std::fmt::Debug) -> Self {
+        Self::FMICall {
+            status: format!("{status:?}"),
+        }
     }
 }
 

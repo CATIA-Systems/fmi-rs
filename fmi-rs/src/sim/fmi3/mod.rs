@@ -442,7 +442,7 @@ pub fn call(status: fmi3Status) -> Result<fmi3Status, SimulationError> {
     if matches!(status, fmi3Status::Ok | fmi3Status::Warning) {
         Ok(status)
     } else {
-        Err(SimulationError::FMICall)
+        Err(SimulationError::fmi_call_failed(status))
     }
 }
 

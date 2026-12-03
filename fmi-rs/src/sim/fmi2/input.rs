@@ -14,7 +14,7 @@ fn call(status: fmi2Status) -> Result<fmi2Status, SimulationError> {
     if matches!(status, fmi2Status::Ok | fmi2Status::Warning) {
         Ok(status)
     } else {
-        Err(SimulationError::FMICall)
+        Err(SimulationError::fmi_call_failed(status))
     }
 }
 
