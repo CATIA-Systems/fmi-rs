@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals)]
 
 use serde::{Deserialize, Serialize};
-use std::{fs::File, io::BufReader, path::Path};
+use std::{fs::File, io::BufReader, path::Path, str::FromStr};
 use thiserror::Error;
 
 /// Fallback type for `<xs:element ref="Annotations" />`.
@@ -159,10 +159,14 @@ impl BuildDescription {
             .map_err(|e| BuildDescriptionError::Parse(e.to_string()))?;
         Ok(build_description)
     }
+}
 
-    pub fn from_str(text: &str) -> Result<Self, BuildDescriptionError> {
-        let build_description: BuildDescription = quick_xml::de::from_str(text)
-            .map_err(|e| BuildDescriptionError::Parse(e.to_string()))?;
+impl FromStr for BuildDescription {
+    type Err = BuildDescriptionError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let build_description: BuildDescription =
+            quick_xml::de::from_str(s).map_err(|e| BuildDescriptionError::Parse(e.to_string()))?;
         Ok(build_description)
     }
 }

@@ -3,6 +3,7 @@
 use std::{
     fs::{self},
     path::Path,
+    str::FromStr,
 };
 
 use serde::{Deserialize, Serialize};
@@ -153,10 +154,14 @@ impl DaeManifest {
         let text = fs::read_to_string(path)?;
         DaeManifest::from_str(&text)
     }
+}
 
-    pub fn from_str(text: &str) -> Result<Self, DaeManifestError> {
+impl FromStr for DaeManifest {
+    type Err = DaeManifestError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         let manifest: DaeManifest =
-            quick_xml::de::from_str(text).map_err(|e| DaeManifestError::Parse(e.to_string()))?;
+            quick_xml::de::from_str(s).map_err(|e| DaeManifestError::Parse(e.to_string()))?;
 
         if manifest.fmiLsName != FMI_LS_NAME {
             return Err(DaeManifestError::Parse(format!(

@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use crate::{
     build_description::BuildDescription,
     dae::DaeManifest,
@@ -5,7 +7,7 @@ use crate::{
     schema::{
         validate_dae_manifest, validate_fmi2_model_description, validate_fmi3_model_description,
     },
-    zip::{get_zip_contents, get_zip_entry, validate_zip_archive, zip_entry_exists},
+    zip::{get_zip_entry, validate_zip_archive, zip_entry_exists},
 };
 use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet, renderer::DecorStyle};
 
