@@ -16,11 +16,12 @@ default = ["zip"]
 schema = []
 sundials = []
 test-fixtures = ["dep:reqwest", "dep:anyhow"]
+validation = ["schema", "zip", "dep:annotate-snippets"]
 wasm = ["dep:wasmtime", "dep:wasmtime-wasi"]
 zip = ["dep:zip"]
 
 [dependencies]
-annotate-snippets = "0.12.17"
+annotate-snippets = { version = "0.12.17", optional = true }
 anyhow = { version = "1.0", optional = true }
 approx = "0.5"
 askama = "0.16"
