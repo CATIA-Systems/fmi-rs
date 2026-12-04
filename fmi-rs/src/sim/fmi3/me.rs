@@ -8,7 +8,9 @@ use crate::model_description::ModelDescriptionError;
 use crate::platform_binary_path;
 use crate::sim::fmi3::{SimulationSettings, call, set_start_values};
 use crate::sim::solver::{Dae, Ode, SolverFactory};
-use crate::sim::{Error, SimulationSliceExt, next_communication_point, next_regular_point};
+use crate::sim::{
+    Error, SimulationSliceExt, next_communication_point, next_regular_point, validate_length,
+};
 use crate::{
     fmi3::{FMU3, types::*},
     sim::{
@@ -287,6 +289,9 @@ impl Ode for Ode3 {
     }
 
     fn init(&self, x: &mut [f64], nominals: &mut [f64]) -> Result<(), Error> {
+        validate_length("x", x.len(), self.nx)?;
+        validate_length("nominals", nominals.len(), self.nx)?;
+
         if self.nx > 0 {
             expect_ok!(self.fmu.getContinuousStates(x));
             expect_ok!(self.fmu.getNominalsOfContinuousStates(nominals));
@@ -295,6 +300,9 @@ impl Ode for Ode3 {
     }
 
     fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error> {
+        validate_length("x", x.len(), self.nx)?;
+        validate_length("der_x", der_x.len(), self.nx)?;
+
         expect_ok!(self.fmu.setTime(time));
 
         if let Some(input) = &self.input {
@@ -310,6 +318,9 @@ impl Ode for Ode3 {
     }
     
     fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error> {
+        validate_length("x", x.len(), self.nx)?;
+        validate_length("z", z.len(), self.nz)?;
+
         if self.nz > 0 {
             expect_ok!(self.fmu.setTime(time));
             if self.nx > 0 {
@@ -325,6 +336,13 @@ impl Ode for Ode3 {
     }
 
     fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), Error> {
+        validate_length("x", x.len(), self.nx)?;
+        let expected_jacobian_len = self
+            .nx
+            .checked_mul(self.nx)
+            .ok_or_else(|| Error::Parameter("Jacobian size overflows usize".to_owned()))?;
+        validate_length("J", J.len(), expected_jacobian_len)?;
+
         expect_ok!(self.fmu.setTime(time));
 
         if let Some(input) = &self.input {

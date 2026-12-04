@@ -49,6 +49,16 @@ impl<T> SimulationSliceExt<T> for [T] {
     }
 }
 
+pub(crate) fn validate_length(name: &str, actual: usize, expected: usize) -> Result<(), Error> {
+    if actual != expected {
+        return Err(Error::Parameter(format!(
+            "Expected {name} to have length {expected} but got {actual}"
+        )));
+    }
+
+    Ok(())
+}
+
 pub type SetTimeFn<'a> = Box<dyn Fn(f64) -> Result<(), Error> + 'a>;
 pub type SetContinuousInputsFn<'a> = Box<dyn Fn(f64) -> Result<(), Error> + 'a>;
 pub type GetEventIndicatorsFn<'a> = Box<dyn Fn(&mut [f64]) -> Result<(), Error> + 'a>;

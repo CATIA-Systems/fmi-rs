@@ -7,7 +7,7 @@ use crate::{
         types::{fmi2False, fmi2Real, fmi2Status, fmi2ValueReference},
     },
     sim::{
-        Error, SimulationSliceExt,
+        Error, SimulationSliceExt, validate_length,
         fmi2::{
             SimulationSettings, call, input::StaticInput, read_initial_fmu_state,
             recorder::Recorder, set_start_values, write_final_fmu_state,
@@ -323,6 +323,9 @@ impl<'a> Ode for Ode2<'a> {
     }
 
     fn init(&self, x: &mut [f64], nominals: &mut [f64]) -> Result<(), Error> {
+        validate_length("x", x.len(), self.nx)?;
+        validate_length("nominals", nominals.len(), self.nx)?;
+
         if self.nx > 0 {
             expect_ok!(self.fmu.getContinuousStates(x));
             expect_ok!(self.fmu.getNominalsOfContinuousStates(nominals));
@@ -331,6 +334,9 @@ impl<'a> Ode for Ode2<'a> {
     }
 
     fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error> {
+        validate_length("x", x.len(), self.nx)?;
+        validate_length("der_x", der_x.len(), self.nx)?;
+
         if self.nx > 0 {
             expect_ok!(self.fmu.setTime(time));
 
@@ -345,6 +351,9 @@ impl<'a> Ode for Ode2<'a> {
     }
 
     fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error> {
+        validate_length("x", x.len(), self.nx)?;
+        validate_length("z", z.len(), self.nz)?;
+
         if self.nz > 0 {
             expect_ok!(self.fmu.setTime(time));
             if self.nx > 0 {
@@ -360,6 +369,13 @@ impl<'a> Ode for Ode2<'a> {
     }
 
     fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), Error> {
+        validate_length("x", x.len(), self.nx)?;
+        let expected_jacobian_len = self
+            .nx
+            .checked_mul(self.nx)
+            .ok_or_else(|| Error::Parameter("Jacobian size overflows usize".to_owned()))?;
+        validate_length("J", J.len(), expected_jacobian_len)?;
+
         expect_ok!(self.fmu.setTime(time));
 
         if let Some(input) = &self.input {
