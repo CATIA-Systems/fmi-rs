@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::dae::DaeManifest;
+use crate::dae::{self, DaeManifest};
 use crate::fmi3::Implementation;
 use crate::fmi3::log::DefaultLogger;
 use crate::fmi3::native::{NativeLibrary, PLATFORM_TUPLE};
@@ -79,12 +79,12 @@ pub fn simulate<S: SolverFactory>(
         &fmu,
     )?;
 
-    let (_dae, algebraic_variable_vrs) = if settings.enable_dae {
-        let (dae, vrs) = create_dae(settings, input.clone(), fmu.clone())?;
-        (Some(dae), vrs)
-    } else {
-        (None, vec![])
-    };
+    // let (_dae, algebraic_variable_vrs) = if settings.enable_dae {
+    //     let (dae, vrs) = create_dae(settings, input.clone(), fmu.clone())?;
+    //     (Some(dae), vrs)
+    // } else {
+    //     (None, vec![])
+    // };
 
     call(fmu.enterInitializationMode(
         if settings.set_tolerance {
@@ -132,7 +132,7 @@ pub fn simulate<S: SolverFactory>(
 
     call(fmu.enterContinuousTimeMode())?;
 
-    let ode = create_ode(settings, input.clone(), fmu.clone())?;
+    let ode: Ode3 = create_ode(settings, input.clone(), fmu.clone())?;
 
     let mut solver = solver_factory.create(time, settings.tolerance, Box::new(ode))?;
 
@@ -173,13 +173,13 @@ pub fn simulate<S: SolverFactory>(
 
         call(fmu.setTime(time))?;
 
-        if !knowns.is_empty() {
-            let nx = knowns.len().saturating_sub(algebraic_variable_vrs.len());
-            call(fmu.setContinuousStates(knowns.try_get(0..nx)?))?;
-            if !algebraic_variable_vrs.is_empty() {
-                call(fmu.setFloat64(&algebraic_variable_vrs, knowns.try_get(nx..)?))?;
-            }
-        }
+        // if !knowns.is_empty() {
+        //     let nx = knowns.len().saturating_sub(algebraic_variable_vrs.len());
+        //     call(fmu.setContinuousStates(knowns.try_get(0..nx)?))?;
+        //     if !algebraic_variable_vrs.is_empty() {
+        //         call(fmu.setFloat64(&algebraic_variable_vrs, knowns.try_get(nx..)?))?;
+        //     }
+        // }
 
         if is_input_event && let Some(input) = &input {
             input.set_continuous_inputs(time, false, &fmu)?;
@@ -269,6 +269,7 @@ pub struct Ode3 {
     supports_jacobian: bool,
     known_vrs: Vec<fmi3ValueReference>,
     unknown_vrs: Vec<fmi3ValueReference>,
+    dae: Option<Box<Dae3>>,
 }
 
 macro_rules! expect_ok {
@@ -316,7 +317,7 @@ impl Ode for Ode3 {
 
         Ok(())
     }
-    
+
     fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error> {
         validate_length("x", x.len(), self.nx)?;
         validate_length("z", z.len(), self.nz)?;
@@ -367,10 +368,30 @@ impl Ode for Ode3 {
 
         Ok(())
     }
-    
+
+    fn supports_dae(&self) -> bool {
+        self.dae.is_some()
+    }
+
     fn into_dae(self: Box<Self>) -> Result<Box<dyn Dae>, Error> {
-        todo!()
-    }    
+        let mut ode = self;
+
+        let mut dae = ode
+            .dae
+            .take()
+            .ok_or(Error::Solver("DAE not supported by the FMU".to_owned()))?;
+        
+        let fmu = &dae.fmu;
+        call(fmu.enterEventMode())?;
+        call(fmu.enterConfigurationMode())?;
+        call(fmu.setBoolean(&[dae.enable_dae_vr], &[true]))?;
+        call(fmu.exitConfigurationMode())?;
+        call(fmu.enterContinuousTimeMode())?;
+    
+        dae.ode = Some(ode);
+        
+        Ok(dae)
+    }
 }
 
 fn create_ode(
@@ -408,6 +429,8 @@ fn create_ode(
         );
     }
 
+    let (dae, _) = create_dae(settings, input.clone(), fmu.clone())?;
+
     let ode = Ode3 {
         fmu,
         input,
@@ -416,6 +439,7 @@ fn create_ode(
         supports_jacobian,
         known_vrs,
         unknown_vrs,
+        dae: Some(Box::new(dae)),
     };
 
     Ok(ode)
@@ -426,15 +450,18 @@ pub struct Dae3 {
     input: Option<Arc<StaticInput>>,
     nx: usize,
     nz: usize,
+    enable_dae_vr: fmi3ValueReference,
     known_vrs: Vec<fmi3ValueReference>,
     unknown_vrs: Vec<fmi3ValueReference>,
     algebraic_variable_nominals: Vec<fmi3Float64>,
+    ode: Option<Box<Ode3>>,
 }
 
 impl Dae3 {
     pub fn new(
         fmu: Arc<FMU3>,
         input: Option<Arc<StaticInput>>,
+        enable_dae_vr: fmi3ValueReference,
         known_vrs: Vec<fmi3ValueReference>,
         unknown_vrs: Vec<fmi3ValueReference>,
         algebraic_variable_nominals: Vec<fmi3Float64>,
@@ -450,9 +477,11 @@ impl Dae3 {
             input,
             nx,
             nz,
+            enable_dae_vr,
             known_vrs,
             unknown_vrs,
             algebraic_variable_nominals,
+            ode: None,
         })
     }
 }
@@ -623,13 +652,16 @@ fn create_dae(
         .chain(residual_vrs)
         .collect();
 
-    call(fmu.enterConfigurationMode())?;
-    call(fmu.setBoolean(&[dae_manifest.enableDaeParameter.valueReference], &[true]))?;
-    call(fmu.exitConfigurationMode())?;
+    // call(fmu.enterConfigurationMode())?;
+    // call(fmu.setBoolean(&[dae_manifest.enableDaeParameter.valueReference], &[true]))?;
+    // call(fmu.exitConfigurationMode())?;
+
+    let enable_dae_vr = dae_manifest.enableDaeParameter.valueReference;
 
     let dae = Dae3::new(
         fmu,
         input,
+        enable_dae_vr,
         known_vrs,
         unknown_vrs,
         algebraic_variable_nominals,

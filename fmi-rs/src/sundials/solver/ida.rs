@@ -198,7 +198,6 @@ impl SolverFactory for IdaSolverFactory {
         rtol: f64,
         ode: Box<dyn Ode>,
     ) -> Result<Box<dyn Solver>, Error> {
-
         let dae = ode.into_dae()?;
         let mut dae_user_data = Box::new(DaeUserData { dae });
         let user_data_ptr: *mut c_void = (&mut *dae_user_data as *mut DaeUserData).cast::<c_void>();
@@ -264,10 +263,7 @@ impl SolverFactory for IdaSolverFactory {
                 "Failed to attach the matrix and linear solver"
             );
 
-            expect_no_error!(
-                IDASetJacFn(ida_mem, jac),
-                "Failed to set Jacobian routine"
-            );
+            expect_no_error!(IDASetJacFn(ida_mem, jac), "Failed to set Jacobian routine");
 
             expect_no_error!(
                 IDASetUserData(ida_mem, user_data_ptr),

@@ -8,6 +8,7 @@ pub trait Ode {
     fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error>;
     fn supports_jacobian(&self) -> bool;
     fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), Error>;
+    fn supports_dae(&self) -> bool;
     fn into_dae(self: Box<Self>) -> Result<Box<dyn Dae>, Error>;
 }
 
@@ -82,20 +83,18 @@ impl SolverFactory for ForwardEulerFactory {
         ode.init(x.as_mut_slice(), nominals.as_mut_slice())?;
         ode.g(start_time, x.as_slice(), pre_z.as_mut_slice())?;
 
-        Ok(Box::new(
-            ForwardEuler {
-                start_time,
-                fixed_step_size: self.fixed_step_size,
-                relative_tolerance,
-                n_steps: 0,
-                x,
-                nominals,
-                der_x,
-                z,
-                pre_z,
-                ode,
-            }
-        ))
+        Ok(Box::new(ForwardEuler {
+            start_time,
+            fixed_step_size: self.fixed_step_size,
+            relative_tolerance,
+            n_steps: 0,
+            x,
+            nominals,
+            der_x,
+            z,
+            pre_z,
+            ode,
+        }))
     }
 }
 

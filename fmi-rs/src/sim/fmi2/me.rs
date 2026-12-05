@@ -7,14 +7,14 @@ use crate::{
         types::{fmi2False, fmi2Real, fmi2Status, fmi2ValueReference},
     },
     sim::{
-        Error, SimulationSliceExt, validate_length,
+        Error, SimulationSliceExt,
         fmi2::{
             SimulationSettings, call, input::StaticInput, read_initial_fmu_state,
             recorder::Recorder, set_start_values, write_final_fmu_state,
         },
         next_communication_point, next_regular_point, relative_eq, relative_ge, relative_le,
         solver::{Ode, SolverFactory},
-        validate_simulation_steps,
+        validate_length, validate_simulation_steps,
     },
 };
 
@@ -401,7 +401,11 @@ impl Ode for Ode2 {
 
         Ok(())
     }
-    
+
+    fn supports_dae(&self) -> bool {
+        false
+    }
+
     fn into_dae(self: Box<Self>) -> Result<Box<dyn crate::sim::solver::Dae>, Error> {
         Err(Error::Solver("FMI 2.0 does not support DAE".to_owned()))
     }

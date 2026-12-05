@@ -226,12 +226,7 @@ impl Drop for CVodeSolver {
 }
 
 // Right-hand-side function
-extern "C" fn f(
-    t: sunrealtype,
-    y: N_Vector,
-    ydot: N_Vector,
-    user_data: *mut c_void,
-) -> i32 {
+extern "C" fn f(t: sunrealtype, y: N_Vector, ydot: N_Vector, user_data: *mut c_void) -> i32 {
     if user_data.is_null() {
         return -1;
     }
@@ -260,14 +255,14 @@ extern "C" fn g(
     if user_data.is_null() {
         return -1;
     }
-    
+
     unsafe {
         let ode_user_data = &*user_data.cast::<OdeUserData>();
         let ode = ode_user_data.ode.as_ref();
-        
-        let y_slice = if ode.nx() > 0 { 
-            (*y).as_mut() 
-        } else { 
+
+        let y_slice = if ode.nx() > 0 {
+            (*y).as_mut()
+        } else {
             &mut [] // Skip dummy state
         };
 
