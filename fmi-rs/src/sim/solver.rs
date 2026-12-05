@@ -8,6 +8,7 @@ pub trait Ode {
     fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error>;
     fn supports_jacobian(&self) -> bool;
     fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), Error>;
+    fn into_dae(self: Box<Self>) -> Result<Box<dyn Dae>, Error>;
 }
 
 pub trait Dae {
@@ -31,71 +32,21 @@ pub trait Dae {
     fn jacobian(&self, time: f64, knowns: &[f64], alpha: f64, J: &mut [f64]) -> Result<(), Error>;
 }
 
-pub struct DummyDae;
-
-impl Dae for DummyDae {
-    fn neq(&self) -> usize {
-        0
-    }
-
-    fn nx(&self) -> usize {
-        0
-    }
-
-    fn nz(&self) -> usize {
-        0
-    }
-
-    fn init(
-        &self,
-        _knowns: &mut [f64],
-        _nominals: &mut [f64],
-        _unknowns: &mut [f64],
-    ) -> Result<(), Error> {
-        Err(Error::Parameter("Not implemented".to_owned()))
-    }
-
-    fn residuals(
-        &self,
-        _time: f64,
-        _knowns: &[f64],
-        _unknowns: &[f64],
-        _residuals: &mut [f64],
-    ) -> Result<(), Error> {
-        Err(Error::Parameter("Not implemented".to_owned()))
-    }
-
-    fn root(&self, _time: f64, _knowns: &[f64], _z: &mut [f64]) -> Result<(), Error> {
-        Err(Error::Parameter("Not implemented".to_owned()))
-    }
-
-    fn jacobian(
-        &self,
-        _time: f64,
-        _knowns: &[f64],
-        _alpha: f64,
-        _J: &mut [f64],
-    ) -> Result<(), Error> {
-        Err(Error::Parameter("Not implemented".to_owned()))
-    }
-}
-
 pub trait Solver {
     fn reset(&mut self, time: f64) -> Result<(), Error>;
     fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), Error>;
 }
 
 pub trait SolverFactory {
-    fn create<'a, O: Ode + 'a, D: Dae + 'a>(
+    fn create(
         &self,
         start_time: f64,
         relative_tolerance: f64,
-        ode: O,
-        dae: Option<D>,
-    ) -> Result<Box<dyn Solver + 'a>, Error>;
+        ode: Box<dyn Ode>,
+    ) -> Result<Box<dyn Solver>, Error>;
 }
 
-pub struct ForwardEuler<T: Ode> {
+pub struct ForwardEuler {
     start_time: f64,
     fixed_step_size: f64,
     relative_tolerance: f64,
@@ -105,7 +56,7 @@ pub struct ForwardEuler<T: Ode> {
     der_x: Vec<f64>,
     z: Vec<f64>,
     pre_z: Vec<f64>,
-    ode: T,
+    ode: Box<dyn Ode>,
 }
 
 pub struct ForwardEulerFactory {
@@ -113,13 +64,12 @@ pub struct ForwardEulerFactory {
 }
 
 impl SolverFactory for ForwardEulerFactory {
-    fn create<'a, O: Ode + 'a, D: Dae + 'a>(
+    fn create(
         &self,
         start_time: f64,
         relative_tolerance: f64,
-        ode: O,
-        _dae: Option<D>,
-    ) -> Result<Box<dyn Solver + 'a>, Error> {
+        ode: Box<dyn Ode>,
+    ) -> Result<Box<dyn Solver>, Error> {
         let nx = ode.nx();
         let nz = ode.nz();
 
@@ -132,7 +82,7 @@ impl SolverFactory for ForwardEulerFactory {
         ode.init(x.as_mut_slice(), nominals.as_mut_slice())?;
         ode.g(start_time, x.as_slice(), pre_z.as_mut_slice())?;
 
-        Ok(Box::new({
+        Ok(Box::new(
             ForwardEuler {
                 start_time,
                 fixed_step_size: self.fixed_step_size,
@@ -145,11 +95,11 @@ impl SolverFactory for ForwardEulerFactory {
                 pre_z,
                 ode,
             }
-        }))
+        ))
     }
 }
 
-impl<T: Ode> ForwardEuler<T> {
+impl ForwardEuler {
     fn do_fixed_step(&mut self) -> Result<(f64, bool), Error> {
         let time = self.start_time + self.n_steps as f64 * self.fixed_step_size;
 
@@ -178,7 +128,7 @@ impl<T: Ode> ForwardEuler<T> {
     }
 }
 
-impl<T: Ode> Solver for ForwardEuler<T> {
+impl Solver for ForwardEuler {
     fn reset(&mut self, time: f64) -> Result<(), Error> {
         self.start_time = time;
         self.n_steps = 0;

@@ -13,7 +13,7 @@ use crate::{
             recorder::Recorder, set_start_values, write_final_fmu_state,
         },
         next_communication_point, next_regular_point, relative_eq, relative_ge, relative_le,
-        solver::{DummyDae, Ode, SolverFactory},
+        solver::{Ode, SolverFactory},
         validate_simulation_steps,
     },
 };
@@ -125,9 +125,9 @@ pub fn simulate<S: SolverFactory>(
         call(fmu.enterContinuousTimeMode())?;
     }
 
-    let ode = create_ode(settings, input.clone(), &fmu)?;
+    let ode = create_ode(settings, input.clone(), fmu.clone())?;
 
-    let mut solver = solver_factory.create(time, settings.tolerance, ode, None::<DummyDae>)?;
+    let mut solver = solver_factory.create(time, settings.tolerance, Box::new(ode))?;
 
     let mut n_steps = 0;
 
@@ -257,11 +257,11 @@ pub fn simulate<S: SolverFactory>(
     Ok(())
 }
 
-fn create_ode<'a>(
+fn create_ode(
     settings: &SimulationSettings,
     input: Option<Arc<StaticInput>>,
-    fmu: &'a FMU2<ME>,
-) -> Result<Ode2<'a>, Error> {
+    fmu: Arc<FMU2<ME>>,
+) -> Result<Ode2, Error> {
     let mut known_vrs = vec![];
     let mut unknown_vrs = vec![];
 
@@ -295,8 +295,8 @@ fn create_ode<'a>(
     Ok(ode)
 }
 
-pub struct Ode2<'a> {
-    fmu: &'a FMU2<ME>,
+pub struct Ode2 {
+    fmu: Arc<FMU2<ME>>,
     input: Option<Arc<StaticInput>>,
     nx: usize,
     nz: usize,
@@ -313,7 +313,7 @@ macro_rules! expect_ok {
     };
 }
 
-impl<'a> Ode for Ode2<'a> {
+impl Ode for Ode2 {
     fn nx(&self) -> usize {
         self.nx
     }
@@ -341,7 +341,7 @@ impl<'a> Ode for Ode2<'a> {
             expect_ok!(self.fmu.setTime(time));
 
             if let Some(input) = &self.input {
-                input.set_continuous_inputs(time, true, self.fmu)?;
+                input.set_continuous_inputs(time, true, &self.fmu)?;
             }
 
             expect_ok!(self.fmu.setContinuousStates(x));
@@ -379,7 +379,7 @@ impl<'a> Ode for Ode2<'a> {
         expect_ok!(self.fmu.setTime(time));
 
         if let Some(input) = &self.input {
-            input.set_continuous_inputs(time, true, self.fmu)?;
+            input.set_continuous_inputs(time, true, &self.fmu)?;
         }
 
         expect_ok!(self.fmu.setContinuousStates(x));
@@ -400,5 +400,9 @@ impl<'a> Ode for Ode2<'a> {
         }
 
         Ok(())
+    }
+    
+    fn into_dae(self: Box<Self>) -> Result<Box<dyn crate::sim::solver::Dae>, Error> {
+        Err(Error::Solver("FMI 2.0 does not support DAE".to_owned()))
     }
 }

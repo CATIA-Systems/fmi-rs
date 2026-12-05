@@ -79,7 +79,7 @@ pub fn simulate<S: SolverFactory>(
         &fmu,
     )?;
 
-    let (dae, algebraic_variable_vrs) = if settings.enable_dae {
+    let (_dae, algebraic_variable_vrs) = if settings.enable_dae {
         let (dae, vrs) = create_dae(settings, input.clone(), fmu.clone())?;
         (Some(dae), vrs)
     } else {
@@ -134,7 +134,7 @@ pub fn simulate<S: SolverFactory>(
 
     let ode = create_ode(settings, input.clone(), fmu.clone())?;
 
-    let mut solver = solver_factory.create(time, settings.tolerance, ode, dae)?;
+    let mut solver = solver_factory.create(time, settings.tolerance, Box::new(ode))?;
 
     let mut n_steps = 0;
 
@@ -367,6 +367,10 @@ impl Ode for Ode3 {
 
         Ok(())
     }
+    
+    fn into_dae(self: Box<Self>) -> Result<Box<dyn Dae>, Error> {
+        todo!()
+    }    
 }
 
 fn create_ode(
