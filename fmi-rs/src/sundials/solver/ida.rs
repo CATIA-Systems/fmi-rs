@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::slice::from_raw_parts_mut;
+use std::sync::Arc;
 
 use crate::Error;
 use crate::fmi3::types::{fmi3Status, fmi3ValueReference};
@@ -21,7 +22,7 @@ use crate::{fmi3::FMU3, sim::fmi3::input::StaticInput};
 
 /// Sized wrapper for dae
 struct DaeUserData {
-    dae: Box<dyn Dae>,
+    dae: Arc<dyn Dae>,
 }
 
 pub struct Ida {
@@ -196,7 +197,7 @@ impl SolverFactory for IdaSolverFactory {
         &self,
         start_time: f64,
         rtol: f64,
-        ode: Box<dyn Ode>,
+        ode: Arc<dyn Ode>,
     ) -> Result<Box<dyn Solver>, Error> {
         let dae = ode.into_dae()?;
         let mut dae_user_data = Box::new(DaeUserData { dae });

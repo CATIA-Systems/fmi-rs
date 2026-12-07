@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::{Error, sim::relative_eq};
 
 pub trait Ode {
@@ -9,7 +11,7 @@ pub trait Ode {
     fn supports_jacobian(&self) -> bool;
     fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), Error>;
     fn supports_dae(&self) -> bool;
-    fn into_dae(self: Box<Self>) -> Result<Box<dyn Dae>, Error>;
+    fn into_dae(self: Arc<Self>) -> Result<Arc<dyn Dae>, Error>;
 }
 
 pub trait Dae {
@@ -43,7 +45,7 @@ pub trait SolverFactory {
         &self,
         start_time: f64,
         relative_tolerance: f64,
-        ode: Box<dyn Ode>,
+        ode: Arc<dyn Ode>,
     ) -> Result<Box<dyn Solver>, Error>;
 }
 
@@ -57,7 +59,7 @@ pub struct ForwardEuler {
     der_x: Vec<f64>,
     z: Vec<f64>,
     pre_z: Vec<f64>,
-    ode: Box<dyn Ode>,
+    ode: Arc<dyn Ode>,
 }
 
 pub struct ForwardEulerFactory {
@@ -69,7 +71,7 @@ impl SolverFactory for ForwardEulerFactory {
         &self,
         start_time: f64,
         relative_tolerance: f64,
-        ode: Box<dyn Ode>,
+        ode: Arc<dyn Ode>,
     ) -> Result<Box<dyn Solver>, Error> {
         let nx = ode.nx();
         let nz = ode.nz();

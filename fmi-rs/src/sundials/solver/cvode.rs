@@ -21,6 +21,7 @@ use crate::sundials::{
     sunlinsol_dense::SUNLinSol_Dense,
     sunmatrix_dense::{SM_COLUMN_D, SUNDenseMatrix},
 };
+use std::sync::Arc;
 use std::{ffi::c_void, slice::from_raw_parts_mut};
 
 macro_rules! expect_ok {
@@ -49,7 +50,7 @@ macro_rules! expect_not_null {
 
 /// Sized wrapper for ode
 struct OdeUserData {
-    ode: Box<dyn Ode>,
+    ode: Arc<dyn Ode>,
 }
 
 pub struct CVodeSolver {
@@ -70,7 +71,7 @@ impl SolverFactory for CVodeSolverFactory {
         &self,
         start_time: f64,
         relative_tolerance: f64,
-        ode: Box<dyn Ode>,
+        ode: Arc<dyn Ode>,
     ) -> Result<Box<dyn Solver>, Error> {
         unsafe {
             let mut sunctx = std::ptr::null_mut();

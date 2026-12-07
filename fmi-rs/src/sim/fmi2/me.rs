@@ -127,7 +127,7 @@ pub fn simulate<S: SolverFactory>(
 
     let ode = create_ode(settings, input.clone(), fmu.clone())?;
 
-    let mut solver = solver_factory.create(time, settings.tolerance, Box::new(ode))?;
+    let mut solver = solver_factory.create(time, settings.tolerance, Arc::new(ode))?;
 
     let mut n_steps = 0;
 
@@ -406,7 +406,7 @@ impl Ode for Ode2 {
         false
     }
 
-    fn into_dae(self: Box<Self>) -> Result<Box<dyn crate::sim::solver::Dae>, Error> {
+    fn into_dae(self: Arc<Self>) -> Result<Arc<dyn crate::sim::solver::Dae>, Error> {
         Err(Error::Solver("FMI 2.0 does not support DAE".to_owned()))
     }
 }
