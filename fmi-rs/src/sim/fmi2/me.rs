@@ -13,7 +13,7 @@ use crate::{
             recorder::Recorder, set_start_values, write_final_fmu_state,
         },
         next_communication_point, next_regular_point, relative_eq, relative_ge, relative_le,
-        solver::{Ode, SolverFactory},
+        solver::{ModelEquation, SolverFactory},
         validate_length, validate_simulation_steps,
     },
 };
@@ -313,16 +313,24 @@ macro_rules! expect_ok {
     };
 }
 
-impl Ode for Ode2 {
+impl ModelEquation for Ode2 {
     fn nx(&self) -> usize {
         self.nx
+    }
+    
+    fn na(&self) -> usize {
+        0
+    }
+    
+    fn neq(&self) -> usize {
+        self.nx()
     }
 
     fn nz(&self) -> usize {
         self.nz
     }
 
-    fn init(&self, x: &mut [f64], nominals: &mut [f64]) -> Result<(), Error> {
+    fn init(&self, x: &mut [f64], nominals: &mut [f64], _unknowns: Option<&mut [f64]>) -> Result<(), Error> {
         validate_length("x", x.len(), self.nx)?;
         validate_length("nominals", nominals.len(), self.nx)?;
 
@@ -406,7 +414,21 @@ impl Ode for Ode2 {
         false
     }
 
-    fn into_dae(self: Arc<Self>) -> Result<Arc<dyn crate::sim::solver::Dae>, Error> {
+    fn enable_dae(&self, use_dae: bool) -> Result<(), Error> {
+        Err(Error::Solver("FMI 2.0 does not support DAE".to_owned()))
+    }
+    
+    fn dae_enabled(&self) -> bool {
+        false
+    }
+    
+    fn residuals(
+        &self,
+        _time: f64,
+        _knowns: &[f64],
+        _unknowns: &[f64],
+        _residuals: &mut [f64],
+    ) -> Result<(), Error> {
         Err(Error::Solver("FMI 2.0 does not support DAE".to_owned()))
     }
 }

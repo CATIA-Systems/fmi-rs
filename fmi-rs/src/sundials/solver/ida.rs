@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use crate::Error;
 use crate::fmi3::types::{fmi3Status, fmi3ValueReference};
-use crate::sim::solver::{Dae, Ode, Solver, SolverFactory};
+use crate::sim::SimulationSliceExt;
+use crate::sim::solver::{ModelEquation, Solver, SolverFactory};
 use crate::sundials::ida::{
     IDA_NORMAL, IDA_ROOT_RETURN, IDA_SUCCESS, IDA_TSTOP_RETURN, IDACreate, IDAFree, IDAInit,
     IDAReInit, IDARootInit, IDASVtolerances, IDASetUserData, IDASolve,
@@ -22,7 +23,7 @@ use crate::{fmi3::FMU3, sim::fmi3::input::StaticInput};
 
 /// Sized wrapper for dae
 struct DaeUserData {
-    dae: Arc<dyn Dae>,
+    dae: Arc<dyn ModelEquation>,
 }
 
 pub struct Ida {
@@ -75,7 +76,10 @@ extern "C" fn res(
     unsafe {
         let dae_user_data = &*user_data.cast::<DaeUserData>();
         let dae = dae_user_data.dae.as_ref();
-        dae.residuals(tt, (*yy).as_mut(), (*yp).as_mut(), (*rr).as_mut())
+        let knowns = (*yy).as_mut();
+        let unknowns = (*yp).as_mut();
+        let residuals = (*rr).as_mut();
+        dae.residuals(tt, knowns, unknowns, residuals)
             .map_or(-1, |_| 0)
     }
 }
@@ -96,7 +100,7 @@ extern "C" fn g(
         let dae = dae_user_data.dae.as_ref();
         let knowns = (*yy).as_mut();
         let gout_slice = from_raw_parts_mut(gout, dae.nz());
-        dae.root(t, knowns, gout_slice).map_or(-1, |_| 0)
+        dae.g(t, knowns, gout_slice).map_or(-1, |_| 0)
     }
 }
 
@@ -121,7 +125,35 @@ extern "C" fn jac(
         let dae = dae_user_data.dae.as_ref();
         let y = (*yy).as_mut();
         let J = (*JJ).as_mut();
-        dae.jacobian(tt, y, cj, J).map_or(-1, |_| 0)
+        if let Err(_) = dae.jacobian(tt, y, J) {
+            return -1;
+        } //.map_or(-1, |_| 0)?;
+        // TODO: substract cj
+        let n = dae.neq(); //dae.known_vrs.len();
+
+        for i in 0..n {
+            if let Ok(column) = J.try_get_mut(i.saturating_mul(n)..i.saturating_add(1).saturating_mul(n)) {
+                if i < dae.nx() {
+                    if let Ok(slot) = column.try_get_mut(i) {
+                        *slot -= cj;
+                    } else {
+                        return -1;
+                    }
+                }
+            } else {
+                return -1;
+            }
+
+//             expect_ok!(self.fmu.getDirectionalDerivative(
+//                 &dae.unknown_vrs,
+//                 &dae.known_vrs,
+//                 &seed,
+//                 column
+//             ));
+
+        }
+
+        0
     }
 }
 
@@ -158,7 +190,7 @@ impl Solver for Ida {
             let unknowns = (*self.yp).as_mut();
 
             let dae = self.dae_user_data.dae.as_ref();
-            dae.init(knowns, absolut_tolerances, unknowns)?;
+            dae.init(knowns, absolut_tolerances, Some(unknowns))?;
 
             for absolut_tolerance in absolut_tolerances.iter_mut() {
                 *absolut_tolerance *= self.rtol;
@@ -197,14 +229,16 @@ impl SolverFactory for IdaSolverFactory {
         &self,
         start_time: f64,
         rtol: f64,
-        ode: Arc<dyn Ode>,
+        dae: Arc<dyn ModelEquation>,
     ) -> Result<Box<dyn Solver>, Error> {
-        let dae = ode.into_dae()?;
+        dae.enable_dae(true)?;
         let mut dae_user_data = Box::new(DaeUserData { dae });
         let user_data_ptr: *mut c_void = (&mut *dae_user_data as *mut DaeUserData).cast::<c_void>();
         let dae = dae_user_data.dae.as_ref();
 
-        let neq = dae.neq() as i64;
+        let na = dae.na();
+        let nx = dae.nx();
+        let neq = nx.saturating_add(na) as i64; //dae.neq() as i64;
 
         unsafe {
             let mut sunctx = std::ptr::null_mut();
@@ -233,7 +267,8 @@ impl SolverFactory for IdaSolverFactory {
 
             // Initialize vectors
             let nominals = (*avtol).as_mut();
-            dae.init((*yy).as_mut(), nominals, (*yp).as_mut())?;
+            let unknowns = (*yp).as_mut();
+            dae.init((*yy).as_mut(), nominals, Some(unknowns))?;
 
             for nominal in nominals.iter_mut() {
                 *nominal *= rtol;

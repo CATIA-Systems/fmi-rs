@@ -2,28 +2,25 @@ use std::sync::Arc;
 
 use crate::{Error, sim::relative_eq};
 
-pub trait Ode {
+pub trait ModelEquation {
+    /// Number of continuous states
     fn nx(&self) -> usize;
-    fn nz(&self) -> usize;
-    fn init(&self, x: &mut [f64], nominals: &mut [f64]) -> Result<(), Error>;
-    fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error>;
-    fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error>;
-    fn supports_jacobian(&self) -> bool;
-    fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), Error>;
-    fn supports_dae(&self) -> bool;
-    fn into_dae(self: Arc<Self>) -> Result<Arc<dyn Dae>, Error>;
-}
 
-pub trait Dae {
+    /// Number of algebraic variables
+    fn na(&self) -> usize;
+
+    /// Number of equations
     fn neq(&self) -> usize;
-    fn nx(&self) -> usize;
+
+    /// Number of event indicators
     fn nz(&self) -> usize;
-    fn init(
-        &self,
-        knowns: &mut [f64],
-        nominals: &mut [f64],
-        unknowns: &mut [f64],
-    ) -> Result<(), Error>;
+    
+    fn init(&self, x: &mut [f64], nominals: &mut [f64], unknowns: Option<&mut [f64]>) -> Result<(), Error>;
+    
+    fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error>;
+    
+    fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error>;
+
     fn residuals(
         &self,
         time: f64,
@@ -31,9 +28,38 @@ pub trait Dae {
         unknowns: &[f64],
         residuals: &mut [f64],
     ) -> Result<(), Error>;
-    fn root(&self, time: f64, knowns: &[f64], z: &mut [f64]) -> Result<(), Error>;
-    fn jacobian(&self, time: f64, knowns: &[f64], alpha: f64, J: &mut [f64]) -> Result<(), Error>;
+    
+    fn supports_jacobian(&self) -> bool;
+    
+    fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), Error>;
+    
+    fn supports_dae(&self) -> bool;
+    
+    fn enable_dae(&self, enable: bool) -> Result<(), Error>;
+
+    fn dae_enabled(&self) -> bool;
 }
+
+// pub trait Dae {
+//     fn neq(&self) -> usize;
+//     fn nx(&self) -> usize;
+//     fn nz(&self) -> usize;
+//     fn init(
+//         &self,
+//         knowns: &mut [f64],
+//         nominals: &mut [f64],
+//         unknowns: &mut [f64],
+//     ) -> Result<(), Error>;
+//     fn residuals(
+//         &self,
+//         time: f64,
+//         knowns: &[f64],
+//         unknowns: &[f64],
+//         residuals: &mut [f64],
+//     ) -> Result<(), Error>;
+//     fn root(&self, time: f64, knowns: &[f64], z: &mut [f64]) -> Result<(), Error>;
+//     fn jacobian(&self, time: f64, knowns: &[f64], alpha: f64, J: &mut [f64]) -> Result<(), Error>;
+// }
 
 pub trait Solver {
     fn reset(&mut self, time: f64) -> Result<(), Error>;
@@ -45,7 +71,7 @@ pub trait SolverFactory {
         &self,
         start_time: f64,
         relative_tolerance: f64,
-        ode: Arc<dyn Ode>,
+        ode: Arc<dyn ModelEquation>,
     ) -> Result<Box<dyn Solver>, Error>;
 }
 
@@ -59,7 +85,7 @@ pub struct ForwardEuler {
     der_x: Vec<f64>,
     z: Vec<f64>,
     pre_z: Vec<f64>,
-    ode: Arc<dyn Ode>,
+    ode: Arc<dyn ModelEquation>,
 }
 
 pub struct ForwardEulerFactory {
@@ -71,7 +97,7 @@ impl SolverFactory for ForwardEulerFactory {
         &self,
         start_time: f64,
         relative_tolerance: f64,
-        ode: Arc<dyn Ode>,
+        ode: Arc<dyn ModelEquation>,
     ) -> Result<Box<dyn Solver>, Error> {
         let nx = ode.nx();
         let nz = ode.nz();
@@ -82,7 +108,7 @@ impl SolverFactory for ForwardEulerFactory {
         let z = vec![0.0; nz];
         let mut pre_z = vec![0.0; nz];
 
-        ode.init(x.as_mut_slice(), nominals.as_mut_slice())?;
+        ode.init(x.as_mut_slice(), nominals.as_mut_slice(), None)?;
         ode.g(start_time, x.as_slice(), pre_z.as_mut_slice())?;
 
         Ok(Box::new(ForwardEuler {
@@ -133,7 +159,7 @@ impl Solver for ForwardEuler {
     fn reset(&mut self, time: f64) -> Result<(), Error> {
         self.start_time = time;
         self.n_steps = 0;
-        self.ode.init(&mut self.x, &mut self.nominals)?;
+        self.ode.init(&mut self.x, &mut self.nominals, None)?;
         self.der_x.fill(0.0);
         self.z.fill(0.0);
         Ok(())

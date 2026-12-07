@@ -1,4 +1,4 @@
-use crate::sim::solver::{Dae, Ode, Solver, SolverFactory};
+use crate::sim::solver::{ModelEquation, Solver, SolverFactory};
 use crate::sim::{
     Error, GetContinuousStateDerivativesFn, GetContinuousStatesFn, GetDirectionalDerivativeFn,
     GetEventIndicatorsFn, GetNominalsOfContinuousStatesFn, SetContinuousInputsFn,
@@ -50,7 +50,7 @@ macro_rules! expect_not_null {
 
 /// Sized wrapper for ode
 struct OdeUserData {
-    ode: Arc<dyn Ode>,
+    ode: Arc<dyn ModelEquation>,
 }
 
 pub struct CVodeSolver {
@@ -71,7 +71,7 @@ impl SolverFactory for CVodeSolverFactory {
         &self,
         start_time: f64,
         relative_tolerance: f64,
-        ode: Arc<dyn Ode>,
+        ode: Arc<dyn ModelEquation>,
     ) -> Result<Box<dyn Solver>, Error> {
         unsafe {
             let mut sunctx = std::ptr::null_mut();
@@ -108,7 +108,7 @@ impl SolverFactory for CVodeSolverFactory {
             let abstol_slice = (*abstol).as_mut();
 
             if nx > 0 {
-                ode.init(x_slice, abstol_slice)?;
+                ode.init(x_slice, abstol_slice, None)?;
                 for value in abstol_slice.iter_mut() {
                     *value *= relative_tolerance;
                 }
@@ -174,7 +174,7 @@ impl Solver for CVodeSolver {
             let ode = self.ode_user_data.ode.as_ref();
 
             if ode.nx() > 0 {
-                ode.init(x, abstol)?;
+                ode.init(x, abstol, None)?;
                 for v in abstol.iter_mut() {
                     *v *= self.rtol;
                 }

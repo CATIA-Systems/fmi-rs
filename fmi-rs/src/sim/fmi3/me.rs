@@ -8,7 +8,7 @@ use crate::fmi3::native::{NativeLibrary, PLATFORM_TUPLE};
 use crate::model_description::ModelDescriptionError;
 use crate::platform_binary_path;
 use crate::sim::fmi3::{SimulationSettings, call, set_start_values};
-use crate::sim::solver::{Dae, Ode, SolverFactory};
+use crate::sim::solver::{ModelEquation, SolverFactory};
 use crate::sim::{
     Error, SimulationSliceExt, next_communication_point, next_regular_point, validate_length,
 };
@@ -174,17 +174,20 @@ pub fn simulate<S: SolverFactory>(
 
         call(fmu.setTime(time))?;
 
-        if !knowns.is_empty() {
+        if !knowns.is_empty() { 
             let continuous_states = knowns.try_get(0..ode.nx())?;
             call(fmu.setContinuousStates(continuous_states))?;
-            let algebraic_variable_vrs = ode.algebraic_variable_vrs();
-            if !algebraic_variable_vrs.is_empty() {
-                let algebraic_variables = knowns.try_get(ode.nx()..)?;
-                call(fmu.setFloat64(algebraic_variable_vrs, algebraic_variables))?;
+            
+            if ode.dae_enabled() {
+                let algebraic_variable_vrs = ode.algebraic_variable_vrs();
+                if !algebraic_variable_vrs.is_empty() {
+                    let algebraic_variables = knowns.try_get(ode.nx()..)?;
+                    call(fmu.setFloat64(algebraic_variable_vrs, algebraic_variables))?;
+                }
             }
         }
 
-        if is_input_event && let Some(input) = &input {
+        if let Some(input) = &input {
             input.set_continuous_inputs(time, false, &fmu)?;
         }
 
@@ -272,13 +275,25 @@ pub struct Ode3 {
     supports_jacobian: bool,
     known_vrs: Vec<fmi3ValueReference>,
     unknown_vrs: Vec<fmi3ValueReference>,
-    is_dae: AtomicBool,
+    dae_enabled: AtomicBool,
     dae: Option<Dae3>,
 }
 
 impl Ode3 {
     pub fn known_vrs(&self) -> &[fmi3ValueReference] {
-        &self.known_vrs
+        if self.dae_enabled.load(Ordering::Acquire) && let Some(dae) = &self.dae {
+            &dae.known_vrs
+        } else {
+            &self.known_vrs
+        }
+    }
+
+    pub fn unknown_vrs(&self) -> &[fmi3ValueReference] {
+        if self.dae_enabled.load(Ordering::Acquire) && let Some(dae) = &self.dae {
+            &dae.unknown_vrs
+        } else {
+            &self.unknown_vrs
+        }
     }
 
     fn dae_config(&self) -> Result<&Dae3, Error> {
@@ -287,18 +302,18 @@ impl Ode3 {
             .ok_or_else(|| Error::Solver("DAE is not supported".to_owned()))
     }
 
-    pub fn nx(&self) -> usize {
-        if self.is_dae.load(Ordering::Acquire) {
-            self.dae
-                .as_ref()
-                .map_or(0, |d| d.nx) 
-        } else {
-            self.nx
-        }
-    }
+    // pub fn nx(&self) -> usize {
+    //     if self.is_dae.load(Ordering::Acquire) {
+    //         self.dae
+    //             .as_ref()
+    //             .map_or(0, |d| d.nx) 
+    //     } else {
+    //         self.nx
+    //     }
+    // }
 
     pub fn algebraic_variable_vrs(&self) -> &[u32] {
-        if let Some(dae) = &self.dae {
+        if self.dae_enabled.load(Ordering::Acquire) && let Some(dae) = &self.dae {
             &dae.known_vrs
                 .try_get(dae.nx..)
                 .unwrap_or_default()
@@ -316,23 +331,68 @@ macro_rules! expect_ok {
     };
 }
 
-impl Ode for Ode3 {
+impl ModelEquation for Ode3 {
     fn nx(&self) -> usize {
-        self.nx
+        if self.dae_enabled.load(Ordering::Acquire) {
+            self.dae
+                .as_ref()
+                .map_or(0, |dae| dae.nx) 
+        } else {
+            self.nx
+        }
+    }
+
+    fn na(&self) -> usize {
+        self.dae
+            .as_ref()
+            .map_or(0, |dae| dae.algebraic_variable_nominals.len())
+    }
+    
+    fn neq(&self) -> usize {
+        self.nx().saturating_add(self.na())
     }
 
     fn nz(&self) -> usize {
-        self.nz
+        if self.dae_enabled.load(Ordering::Acquire) {
+            self.dae
+                .as_ref()
+                .map_or(0, |dae| dae.nz)
+        } else {
+            self.nz
+        }
     }
 
-    fn init(&self, x: &mut [f64], nominals: &mut [f64]) -> Result<(), Error> {
-        validate_length("x", x.len(), self.nx)?;
-        validate_length("nominals", nominals.len(), self.nx)?;
-
-        if self.nx > 0 {
-            expect_ok!(self.fmu.getContinuousStates(x));
-            expect_ok!(self.fmu.getNominalsOfContinuousStates(nominals));
+    fn init(&self, knowns: &mut [f64], nominals: &mut [f64], unknowns: Option<&mut [f64]>) -> Result<(), Error> {
+        let dae = self.dae_config()?;
+        let nx = self.nx();
+        let neq = nx.saturating_add(self.na());
+        
+        validate_length("knowns", knowns.len(), neq)?;
+        validate_length("nominals", nominals.len(), neq)?;
+        
+        expect_ok!(self.fmu.getFloat64(&dae.known_vrs, knowns));
+        
+        if let Some(unknowns) = unknowns {
+            validate_length("unknowns", unknowns.len(), neq)?;
+            expect_ok!(self.fmu.getFloat64(&dae.unknown_vrs, unknowns));
         }
+
+        let continuous_state_nominals = nominals.try_get_mut(0..nx)?;
+
+        expect_ok!(
+            self.fmu
+                .getNominalsOfContinuousStates(continuous_state_nominals)
+        );
+
+        for (i, v) in dae.algebraic_variable_nominals.iter().enumerate() {
+            nominals.set(dae.nx.saturating_add(i), *v)?;
+        }
+
+        // if self.nx > 0 {
+        //     expect_ok!(self.fmu.getContinuousStates(x));
+        //     expect_ok!(self.fmu.getNominalsOfContinuousStates(nominals));
+        // }
+        
         Ok(())
     }
 
@@ -354,16 +414,16 @@ impl Ode for Ode3 {
         Ok(())
     }
 
-    fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error> {
-        validate_length("x", x.len(), self.nx)?;
-        validate_length("z", z.len(), self.nz)?;
+    fn g(&self, time: f64, knowns: &[f64], z: &mut [f64]) -> Result<(), Error> {
+        validate_length("knowns", knowns.len(), self.neq())?;
+        validate_length("z", z.len(), self.nz())?;
 
-        if self.nz > 0 {
+        if self.nz() > 0 {
             expect_ok!(self.fmu.setTime(time));
-            if self.nx > 0 {
-                expect_ok!(self.fmu.setContinuousStates(x));
-                expect_ok!(self.fmu.getEventIndicators(z));
+            if self.neq() > 0 {
+                expect_ok!(self.fmu.setFloat64(self.known_vrs(), knowns));
             }
+            expect_ok!(self.fmu.getEventIndicators(z));
         }
         Ok(())
     }
@@ -372,11 +432,11 @@ impl Ode for Ode3 {
         self.supports_jacobian
     }
 
-    fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), Error> {
-        validate_length("x", x.len(), self.nx)?;
-        let expected_jacobian_len = self
-            .nx
-            .checked_mul(self.nx)
+    fn jacobian(&self, time: f64, knowns: &[f64], J: &mut [f64]) -> Result<(), Error> {
+        let neq = self.neq();
+        validate_length("knowns", knowns.len(), neq)?;
+        let expected_jacobian_len = neq
+            .checked_mul(neq)
             .ok_or_else(|| Error::Parameter("Jacobian size overflows usize".to_owned()))?;
         validate_length("J", J.len(), expected_jacobian_len)?;
 
@@ -386,17 +446,18 @@ impl Ode for Ode3 {
             input.set_continuous_inputs(time, true, &self.fmu)?;
         }
 
-        expect_ok!(self.fmu.setContinuousStates(x));
+        expect_ok!(self.fmu.setFloat64(self.known_vrs(), knowns));
+        // expect_ok!(self.fmu.setContinuousStates(x));
 
-        for i in 0..self.nx {
-            let mut seed = vec![0.0; self.nx];
+        for i in 0..neq {
+            let mut seed = vec![0.0; neq];
             seed.set(i, 1.0)?;
             let column = J.try_get_mut(
-                i.saturating_mul(self.nx)..i.saturating_add(1).saturating_mul(self.nx),
+                i.saturating_mul(neq)..i.saturating_add(1).saturating_mul(neq)
             )?;
             expect_ok!(self.fmu.getDirectionalDerivative(
-                &self.unknown_vrs,
-                &self.known_vrs,
+                &self.unknown_vrs(),
+                &self.known_vrs(),
                 &seed,
                 column
             ));
@@ -409,16 +470,58 @@ impl Ode for Ode3 {
         self.dae.is_some()
     }
 
-    fn into_dae(self: Arc<Self>) -> Result<Arc<dyn Dae>, Error> {
+    // fn into_dae(self: Arc<Self>) -> Result<Arc<dyn Dae>, Error> {
+    //     let dae = self.dae_config()?;
+    //     let fmu: &_ = &self.fmu;
+    //     call(fmu.enterEventMode())?;
+    //     call(fmu.enterConfigurationMode())?;
+    //     call(fmu.setBoolean(&[dae.enable_dae_vr], &[true]))?;
+    //     call(fmu.exitConfigurationMode())?;
+    //     call(fmu.enterContinuousTimeMode())?;
+    //     self.is_dae.store(true, Ordering::Release);
+    //     Ok(self)
+    // }
+    
+    fn enable_dae(&self, enable: bool) -> Result<(), Error> {
         let dae = self.dae_config()?;
         let fmu: &_ = &self.fmu;
         call(fmu.enterEventMode())?;
         call(fmu.enterConfigurationMode())?;
-        call(fmu.setBoolean(&[dae.enable_dae_vr], &[true]))?;
+        call(fmu.setBoolean(&[dae.enable_dae_vr], &[enable]))?;
         call(fmu.exitConfigurationMode())?;
         call(fmu.enterContinuousTimeMode())?;
-        self.is_dae.store(true, Ordering::Release);
-        Ok(self)
+        self.dae_enabled.store(enable, Ordering::Release);
+        Ok(())
+    }
+    
+    fn dae_enabled(&self) -> bool {
+        self.dae_enabled.load(Ordering::Acquire)
+    }
+    
+    fn residuals(
+        &self,
+        time: f64,
+        knowns: &[f64],
+        unknowns: &[f64],
+        residuals: &mut [f64],
+    ) -> Result<(), Error> {
+        let dae = self.dae_config()?;
+
+        expect_ok!(self.fmu.setTime(time));
+
+        if let Some(input) = &self.input {
+            input.set_continuous_inputs(time, true, &self.fmu)?;
+        }
+
+        expect_ok!(self.fmu.setFloat64(&dae.known_vrs, knowns));
+
+        expect_ok!(self.fmu.getFloat64(&dae.unknown_vrs, residuals));
+
+        for (residual, unknown) in residuals.iter_mut().zip(unknowns).take(dae.nx) {
+            *residual -= *unknown;
+        }
+
+        Ok(())
     }
 }
 
@@ -467,7 +570,7 @@ fn create_ode(
         supports_jacobian,
         known_vrs,
         unknown_vrs,
-        is_dae: AtomicBool::new(false),
+        dae_enabled: AtomicBool::new(false),
         dae,
     };
 
@@ -483,146 +586,121 @@ struct Dae3 {
     algebraic_variable_nominals: Vec<fmi3Float64>,
 }
 
-// impl Dae3 {
-//     pub fn new(
-//         fmu: Arc<FMU3>,
-//         enable_dae_vr: fmi3ValueReference,
-//         known_vrs: Vec<fmi3ValueReference>,
-//         unknown_vrs: Vec<fmi3ValueReference>,
-//         algebraic_variable_nominals: Vec<fmi3Float64>,
-//     ) -> Result<Self, Error> {
-//         let mut nx = 0;
-//         expect_ok!(fmu.getNumberOfContinuousStates(&mut nx));
+// impl Dae for Ode3 {
+//     fn neq(&self) -> usize {
+//         self.dae.as_ref().map_or(0, |d| d.known_vrs.len())
+//     }
 
-//         let mut nz = 0;
-//         expect_ok!(fmu.getNumberOfEventIndicators(&mut nz));
+//     fn nx(&self) -> usize {
+//         self.dae.as_ref().map_or(0, |d| d.nx)
+//     }
 
-//         Ok(Self {
-//             nx,
-//             nz,
-//             enable_dae_vr,
-//             known_vrs,
-//             unknown_vrs,
-//             algebraic_variable_nominals,
-//         })
+//     fn nz(&self) -> usize {
+//         self.dae.as_ref().map_or(0, |d| d.nz)
+//     }
+
+//     fn init(
+//         &self,
+//         knowns: &mut [f64],
+//         nominals: &mut [f64],
+//         unknowns: &mut [f64],
+//     ) -> Result<(), Error> {
+//         let dae = self.dae_config()?;
+
+//         expect_ok!(self.fmu.getFloat64(&dae.known_vrs, knowns));
+//         expect_ok!(self.fmu.getFloat64(&dae.unknown_vrs, unknowns));
+
+//         let continuous_state_nominals = nominals.try_get_mut(0..dae.nx)?;
+
+//         expect_ok!(
+//             self.fmu
+//                 .getNominalsOfContinuousStates(continuous_state_nominals)
+//         );
+
+//         for (i, v) in dae.algebraic_variable_nominals.iter().enumerate() {
+//             nominals.set(dae.nx.saturating_add(i), *v)?;
+//         }
+
+//         Ok(())
+//     }
+
+//     fn residuals(
+//         &self,
+//         time: f64,
+//         knowns: &[f64],
+//         unknowns: &[f64],
+//         residuals: &mut [f64],
+//     ) -> Result<(), Error> {
+//         let dae = self.dae_config()?;
+
+//         expect_ok!(self.fmu.setTime(time));
+
+//         if let Some(input) = &self.input {
+//             input.set_continuous_inputs(time, true, &self.fmu)?;
+//         }
+
+//         expect_ok!(self.fmu.setFloat64(&dae.known_vrs, knowns));
+
+//         expect_ok!(self.fmu.getFloat64(&dae.unknown_vrs, residuals));
+
+//         for (residual, unknown) in residuals.iter_mut().zip(unknowns).take(dae.nx) {
+//             *residual -= *unknown;
+//         }
+
+//         Ok(())
+//     }
+
+//     fn root(&self, time: f64, knowns: &[f64], z: &mut [f64]) -> Result<(), Error> {
+//         let dae = self.dae_config()?;
+
+//         expect_ok!(self.fmu.setTime(time));
+
+//         if let Some(input) = &self.input {
+//             input.set_continuous_inputs(time, true, &self.fmu)?;
+//         }
+
+//         expect_ok!(self.fmu.setFloat64(&dae.known_vrs, knowns));
+//         expect_ok!(self.fmu.getEventIndicators(z));
+
+//         Ok(())
+//     }
+
+//     fn jacobian(&self, time: f64, knowns: &[f64], alpha: f64, J: &mut [f64]) -> Result<(), Error> {
+//         let dae = self.dae_config()?;
+
+//         expect_ok!(self.fmu.setTime(time));
+
+//         if let Some(input) = &self.input {
+//             input.set_continuous_inputs(time, true, &self.fmu)?;
+//         }
+
+//         expect_ok!(self.fmu.setFloat64(&dae.known_vrs, knowns));
+
+//         let n = dae.known_vrs.len();
+
+//         for i in 0..n {
+//             let mut seed = vec![0.0; n];
+//             seed.set(i, 1.0)?;
+
+//             let column =
+//                 J.try_get_mut(i.saturating_mul(n)..i.saturating_add(1).saturating_mul(n))?;
+
+//             expect_ok!(self.fmu.getDirectionalDerivative(
+//                 &dae.unknown_vrs,
+//                 &dae.known_vrs,
+//                 &seed,
+//                 column
+//             ));
+
+//             if i < dae.nx {
+//                 let slot = column.try_get_mut(i)?;
+//                 *slot -= alpha;
+//             }
+//         }
+
+//         Ok(())
 //     }
 // }
-
-impl Dae for Ode3 {
-    fn neq(&self) -> usize {
-        self.dae.as_ref().map_or(0, |d| d.known_vrs.len())
-    }
-
-    fn nx(&self) -> usize {
-        self.dae.as_ref().map_or(0, |d| d.nx)
-    }
-
-    fn nz(&self) -> usize {
-        self.dae.as_ref().map_or(0, |d| d.nz)
-    }
-
-    fn init(
-        &self,
-        knowns: &mut [f64],
-        nominals: &mut [f64],
-        unknowns: &mut [f64],
-    ) -> Result<(), Error> {
-        let dae = self.dae_config()?;
-
-        expect_ok!(self.fmu.getFloat64(&dae.known_vrs, knowns));
-        expect_ok!(self.fmu.getFloat64(&dae.unknown_vrs, unknowns));
-
-        let continuous_state_nominals = nominals.try_get_mut(0..dae.nx)?;
-
-        expect_ok!(
-            self.fmu
-                .getNominalsOfContinuousStates(continuous_state_nominals)
-        );
-
-        for (i, v) in dae.algebraic_variable_nominals.iter().enumerate() {
-            nominals.set(dae.nx.saturating_add(i), *v)?;
-        }
-
-        Ok(())
-    }
-
-    fn residuals(
-        &self,
-        time: f64,
-        knowns: &[f64],
-        unknowns: &[f64],
-        residuals: &mut [f64],
-    ) -> Result<(), Error> {
-        let dae = self.dae_config()?;
-
-        expect_ok!(self.fmu.setTime(time));
-
-        if let Some(input) = &self.input {
-            input.set_continuous_inputs(time, true, &self.fmu)?;
-        }
-
-        expect_ok!(self.fmu.setFloat64(&dae.known_vrs, knowns));
-
-        expect_ok!(self.fmu.getFloat64(&dae.unknown_vrs, residuals));
-
-        for (residual, unknown) in residuals.iter_mut().zip(unknowns).take(dae.nx) {
-            *residual -= *unknown;
-        }
-
-        Ok(())
-    }
-
-    fn root(&self, time: f64, knowns: &[f64], z: &mut [f64]) -> Result<(), Error> {
-        let dae = self.dae_config()?;
-
-        expect_ok!(self.fmu.setTime(time));
-
-        if let Some(input) = &self.input {
-            input.set_continuous_inputs(time, true, &self.fmu)?;
-        }
-
-        expect_ok!(self.fmu.setFloat64(&dae.known_vrs, knowns));
-        expect_ok!(self.fmu.getEventIndicators(z));
-
-        Ok(())
-    }
-
-    fn jacobian(&self, time: f64, knowns: &[f64], alpha: f64, J: &mut [f64]) -> Result<(), Error> {
-        let dae = self.dae_config()?;
-
-        expect_ok!(self.fmu.setTime(time));
-
-        if let Some(input) = &self.input {
-            input.set_continuous_inputs(time, true, &self.fmu)?;
-        }
-
-        expect_ok!(self.fmu.setFloat64(&dae.known_vrs, knowns));
-
-        let n = dae.known_vrs.len();
-
-        for i in 0..n {
-            let mut seed = vec![0.0; n];
-            seed.set(i, 1.0)?;
-
-            let column =
-                J.try_get_mut(i.saturating_mul(n)..i.saturating_add(1).saturating_mul(n))?;
-
-            expect_ok!(self.fmu.getDirectionalDerivative(
-                &dae.unknown_vrs,
-                &dae.known_vrs,
-                &seed,
-                column
-            ));
-
-            if i < dae.nx {
-                let slot = column.try_get_mut(i)?;
-                *slot -= alpha;
-            }
-        }
-
-        Ok(())
-    }
-}
 
 fn create_dae(settings: &SimulationSettings) -> Result<Dae3, Error> {
     let dae_manifest_path = settings
