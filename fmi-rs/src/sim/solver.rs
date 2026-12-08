@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::{Error, sim::relative_eq};
 
+/// Provides model equations and metadata required by simulation solvers.
 pub trait ModelEquation {
     /// Number of continuous states
     fn nx(&self) -> usize;
@@ -15,7 +16,8 @@ pub trait ModelEquation {
     /// Number of event indicators
     fn nz(&self) -> usize;
     
-    fn init(&self, x: &mut [f64], nominals: &mut [f64], unknowns: Option<&mut [f64]>) -> Result<(), Error>;
+    // Initialize the knowns and unknowns
+    fn init(&self, knowns: &mut [f64], nominals: &mut [f64], unknowns: Option<&mut [f64]>) -> Result<(), Error>;
     
     fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error>;
     

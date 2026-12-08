@@ -267,24 +267,28 @@ pub fn simulate<S: SolverFactory>(
     Ok(())
 }
 
-pub struct Ode3 {
-    fmu: Arc<FMU3>,
-    input: Option<Arc<StaticInput>>,
+struct OdeConfig {
     nx: usize,
     nz: usize,
-    supports_jacobian: bool,
     known_vrs: Vec<fmi3ValueReference>,
     unknown_vrs: Vec<fmi3ValueReference>,
-    dae_enabled: AtomicBool,
-    dae: Option<Dae3>,
 }
 
-impl Ode3 {
+pub struct ModelEquations3 {
+    fmu: Arc<FMU3>,
+    input: Option<Arc<StaticInput>>,
+    supports_jacobian: bool,
+    ode: OdeConfig,
+    dae_enabled: AtomicBool,
+    dae: Option<DaeConfig>,
+}
+
+impl ModelEquations3 {
     pub fn known_vrs(&self) -> &[fmi3ValueReference] {
         if self.dae_enabled.load(Ordering::Acquire) && let Some(dae) = &self.dae {
             &dae.known_vrs
         } else {
-            &self.known_vrs
+            &self.ode.known_vrs
         }
     }
 
@@ -292,25 +296,19 @@ impl Ode3 {
         if self.dae_enabled.load(Ordering::Acquire) && let Some(dae) = &self.dae {
             &dae.unknown_vrs
         } else {
-            &self.unknown_vrs
+            &self.ode.unknown_vrs
         }
     }
 
-    fn dae_config(&self) -> Result<&Dae3, Error> {
+    fn dae_config(&self) -> Result<&DaeConfig, Error> {
         self.dae
             .as_ref()
             .ok_or_else(|| Error::Solver("DAE is not supported".to_owned()))
     }
 
-    // pub fn nx(&self) -> usize {
-    //     if self.is_dae.load(Ordering::Acquire) {
-    //         self.dae
-    //             .as_ref()
-    //             .map_or(0, |d| d.nx) 
-    //     } else {
-    //         self.nx
-    //     }
-    // }
+    fn is_dae(&self) -> bool {
+        self.dae_enabled.load(Ordering::Acquire)
+    }
 
     pub fn algebraic_variable_vrs(&self) -> &[u32] {
         if self.dae_enabled.load(Ordering::Acquire) && let Some(dae) = &self.dae {
@@ -331,14 +329,14 @@ macro_rules! expect_ok {
     };
 }
 
-impl ModelEquation for Ode3 {
+impl ModelEquation for ModelEquations3 {
     fn nx(&self) -> usize {
         if self.dae_enabled.load(Ordering::Acquire) {
             self.dae
                 .as_ref()
                 .map_or(0, |dae| dae.nx) 
         } else {
-            self.nx
+            self.ode.nx
         }
     }
 
@@ -358,7 +356,7 @@ impl ModelEquation for Ode3 {
                 .as_ref()
                 .map_or(0, |dae| dae.nz)
         } else {
-            self.nz
+            self.ode.nz
         }
     }
 
@@ -397,8 +395,12 @@ impl ModelEquation for Ode3 {
     }
 
     fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error> {
-        validate_length("x", x.len(), self.nx)?;
-        validate_length("der_x", der_x.len(), self.nx)?;
+        if self.is_dae() {
+            return Err(Error::Solver("f() may only be called in ODE mode".to_owned()));
+        }
+
+        validate_length("x", x.len(), self.ode.nx)?;
+        validate_length("der_x", der_x.len(), self.ode.nx)?;
 
         expect_ok!(self.fmu.setTime(time));
 
@@ -406,7 +408,7 @@ impl ModelEquation for Ode3 {
             input.set_continuous_inputs(time, true, &self.fmu)?;
         }
 
-        if self.nx > 0 {
+        if self.ode.nx > 0 {
             expect_ok!(self.fmu.setContinuousStates(x));
             expect_ok!(self.fmu.getContinuousStateDerivatives(der_x));
         }
@@ -425,6 +427,7 @@ impl ModelEquation for Ode3 {
             }
             expect_ok!(self.fmu.getEventIndicators(z));
         }
+
         Ok(())
     }
 
@@ -529,7 +532,7 @@ fn create_ode(
     settings: &SimulationSettings,
     input: Option<Arc<StaticInput>>,
     fmu: Arc<FMU3>,
-) -> Result<Ode3, Error> {
+) -> Result<ModelEquations3, Error> {
     let mut nx = 0;
     let mut nz = 0;
 
@@ -560,16 +563,20 @@ fn create_ode(
         );
     }
 
-    let dae = settings.enable_dae.then_some(create_dae(settings)?);
-
-    let ode = Ode3 {
-        fmu,
-        input,
+    let ode = OdeConfig {
         nx,
         nz,
-        supports_jacobian,
         known_vrs,
-        unknown_vrs,
+        unknown_vrs,    
+    };
+
+    let dae = settings.enable_dae.then_some(create_dae(settings)?);
+
+    let ode = ModelEquations3 {
+        fmu,
+        input,
+        supports_jacobian,
+        ode,
         dae_enabled: AtomicBool::new(false),
         dae,
     };
@@ -577,7 +584,7 @@ fn create_ode(
     Ok(ode)
 }
 
-struct Dae3 {
+struct DaeConfig {
     nx: usize,
     nz: usize,
     enable_dae_vr: fmi3ValueReference,
@@ -702,7 +709,7 @@ struct Dae3 {
 //     }
 // }
 
-fn create_dae(settings: &SimulationSettings) -> Result<Dae3, Error> {
+fn create_dae(settings: &SimulationSettings) -> Result<DaeConfig, Error> {
     let dae_manifest_path = settings
         .unzipdir
         .join("extra")
@@ -765,7 +772,7 @@ fn create_dae(settings: &SimulationSettings) -> Result<Dae3, Error> {
 
     let enable_dae_vr = dae_manifest.enableDaeParameter.valueReference;
 
-    Ok(Dae3 {
+    Ok(DaeConfig {
         nx: 2,
         nz: 2,
         enable_dae_vr,
