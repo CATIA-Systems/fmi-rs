@@ -62,6 +62,15 @@ macro_rules! expect_ok {
     };
 }
 
+// macro_rules! unwrap_or_return_error {
+//     ($result:expr) => {
+//         match $result {
+//             Ok(v) => v,
+//             Err(_) => { return -1; }
+//         }
+//     };
+// }
+
 extern "C" fn res(
     tt: sunrealtype,
     yy: N_Vector,
@@ -95,13 +104,18 @@ extern "C" fn g(
         return -1;
     }
 
-    unsafe {
-        let dae_user_data = &*user_data.cast::<DaeUserData>();
-        let dae = dae_user_data.dae.as_ref();
-        let knowns = (*yy).as_mut();
-        let gout_slice = from_raw_parts_mut(gout, dae.nz());
-        dae.g(t, knowns, gout_slice).map_or(-1, |_| 0)
-    }
+    let result = (|| -> Result<(), Error> {
+        unsafe {
+            let dae_user_data =  &*user_data.cast::<DaeUserData>();
+            let dae = dae_user_data.dae.as_ref();
+            let knowns = (*yy).as_mut();
+            let nz = dae.nz()?;
+            let gout_slice = from_raw_parts_mut(gout, nz);
+            dae.root(t, knowns, gout_slice)
+        }
+    })();
+
+    result.map_or(-1, |_| 0)
 }
 
 extern "C" fn jac(
@@ -120,41 +134,29 @@ extern "C" fn jac(
         return -1;
     }
 
-    unsafe {
-        let dae_user_data = &*user_data.cast::<DaeUserData>();
-        let dae = dae_user_data.dae.as_ref();
-        let y = (*yy).as_mut();
-        let J = (*JJ).as_mut();
-        if let Err(_) = dae.jacobian(tt, y, J) {
-            return -1;
-        } //.map_or(-1, |_| 0)?;
-        // TODO: substract cj
-        let n = dae.neq(); //dae.known_vrs.len();
+    let result = (|| -> Result<(), Error> {
+        unsafe {
+            let dae_user_data = &*user_data.cast::<DaeUserData>();
+            let dae = dae_user_data.dae.as_ref();
+            let y = (*yy).as_mut();
+            let J = (*JJ).as_mut();
+            
+            dae.jacobian(tt, y, J)?;
 
-        for i in 0..n {
-            if let Ok(column) = J.try_get_mut(i.saturating_mul(n)..i.saturating_add(1).saturating_mul(n)) {
-                if i < dae.nx() {
-                    if let Ok(slot) = column.try_get_mut(i) {
-                        *slot -= cj;
-                    } else {
-                        return -1;
-                    }
-                }
-            } else {
-                return -1;
+            let neq = dae.neq()?;
+            let nx = dae.nx()?;
+
+            for i in 0..nx {
+                let index = i.saturating_mul(neq).saturating_add(i);
+                let element = J.try_get_mut(index)?;
+                *element -= cj;
             }
 
-//             expect_ok!(self.fmu.getDirectionalDerivative(
-//                 &dae.unknown_vrs,
-//                 &dae.known_vrs,
-//                 &seed,
-//                 column
-//             ));
-
+            Ok(())
         }
+    })();
 
-        0
-    }
+    result.map_or(-1, |_| 0)
 }
 
 impl Solver for Ida {
@@ -237,7 +239,7 @@ impl SolverFactory for IdaSolverFactory {
         let dae = dae_user_data.dae.as_ref();
 
         let na = dae.na()?;
-        let nx = dae.nx();
+        let nx = dae.nx()?;
         let neq = nx.saturating_add(na) as i64; //dae.neq() as i64;
 
         unsafe {
@@ -279,9 +281,9 @@ impl SolverFactory for IdaSolverFactory {
                 "Failed to initilalize IDA"
             );
 
-            if dae.nz() > 0 {
+            if dae.nz()? > 0 {
                 expect_no_error!(
-                    IDARootInit(ida_mem, dae.nz() as i32, g),
+                    IDARootInit(ida_mem, dae.nz()? as i32, g),
                     "Failed to set root function"
                 );
             }

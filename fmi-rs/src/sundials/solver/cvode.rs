@@ -86,8 +86,8 @@ impl SolverFactory for CVodeSolverFactory {
 
             // let ode = Box::new(ode);
 
-            let nx = ode.nx();
-            let nz = ode.nz();
+            let nx = ode.nx()?;
+            let nz = ode.nz()?;
 
             let mut ode_user_data = Box::new(OdeUserData { ode });
             let user_data_ptr = (&mut *ode_user_data as *mut OdeUserData).cast::<c_void>();
@@ -173,7 +173,7 @@ impl Solver for CVodeSolver {
             let abstol = (*self.abstol).as_mut();
             let ode = self.ode_user_data.ode.as_ref();
 
-            if ode.nx() > 0 {
+            if ode.nx()? > 0 {
                 ode.init(x, abstol, None)?;
                 for v in abstol.iter_mut() {
                     *v *= self.rtol;
@@ -202,7 +202,7 @@ impl Solver for CVodeSolver {
                 return Err(Error::Solver(format!("status {flag}")));
             }
 
-            let x: &[f64] = if self.ode_user_data.ode.nx() > 0 {
+            let x: &[f64] = if self.ode_user_data.ode.nx()? > 0 {
                 (*self.x).as_mut()
             } else {
                 &[]
@@ -232,18 +232,22 @@ extern "C" fn f(t: sunrealtype, y: N_Vector, ydot: N_Vector, user_data: *mut c_v
         return -1;
     }
 
-    unsafe {
-        let ode_user_data = &*user_data.cast::<OdeUserData>();
-        let ode = ode_user_data.ode.as_ref();
-        let der_x = (*ydot).as_mut();
+    let result = (|| -> Result<(), Error> {
+        unsafe {
+            let ode_user_data = &*user_data.cast::<OdeUserData>();
+            let ode = ode_user_data.ode.as_ref();
+            let der_x = (*ydot).as_mut();
 
-        if ode.nx() > 0 {
-            ode.f(t, (*y).as_mut(), der_x).map_or(-1, |_| 0)
-        } else {
-            der_x.fill(0.0); // Dummy derivative for discrete systems
-            0
+            if ode.nx()? > 0 {
+                ode.rhs(t, (*y).as_mut(), der_x)?;
+            } else {
+                der_x.fill(0.0); // Dummy derivative for discrete systems
+            }
+            Ok(())
         }
-    }
+    })();
+
+    result.map_or(-1, |_| 0)
 }
 
 // Root function
@@ -257,20 +261,24 @@ extern "C" fn g(
         return -1;
     }
 
-    unsafe {
-        let ode_user_data = &*user_data.cast::<OdeUserData>();
-        let ode = ode_user_data.ode.as_ref();
+    let result = (|| -> Result<(), Error> { 
+        unsafe {
+            let ode_user_data = &*user_data.cast::<OdeUserData>();
+            let ode = ode_user_data.ode.as_ref();
 
-        let y_slice = if ode.nx() > 0 {
-            (*y).as_mut()
-        } else {
-            &mut [] // Skip dummy state
-        };
+            let y_slice = if ode.nx()? > 0 {
+                (*y).as_mut()
+            } else {
+                &mut [] // Skip dummy state
+            };
 
-        let gout_slice = from_raw_parts_mut(gout, ode.nz());
+            let gout_slice = from_raw_parts_mut(gout, ode.nz()?);
 
-        ode.g(t, y_slice, gout_slice).map_or(-1, |_| 0)
-    }
+            ode.root(t, y_slice, gout_slice)
+        }
+    })();
+
+    result.map_or(-1, |_| 0)
 }
 
 // Jacobian function

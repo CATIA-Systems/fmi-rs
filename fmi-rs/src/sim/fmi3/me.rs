@@ -175,13 +175,13 @@ pub fn simulate<S: SolverFactory>(
         call(fmu.setTime(time))?;
 
         if !knowns.is_empty() { 
-            let continuous_states = knowns.try_get(0..ode.nx())?;
+            let continuous_states = knowns.try_get(0..ode.nx()?)?;
             call(fmu.setContinuousStates(continuous_states))?;
             
             if ode.dae_enabled() {
                 let algebraic_variable_vrs = ode.algebraic_variable_vrs();
                 if !algebraic_variable_vrs.is_empty() {
-                    let algebraic_variables = knowns.try_get(ode.nx()..)?;
+                    let algebraic_variables = knowns.try_get(ode.nx()?..)?;
                     call(fmu.setFloat64(algebraic_variable_vrs, algebraic_variables))?;
                 }
             }
@@ -330,50 +330,46 @@ macro_rules! expect_ok {
 }
 
 impl ModelEquation for ModelEquations3 {
-    fn nx(&self) -> usize {
-        if self.dae_enabled.load(Ordering::Acquire) {
-            self.dae
-                .as_ref()
-                .map_or(0, |dae| dae.nx) 
+    fn nx(&self) -> Result<usize, Error>  {
+        Ok(if self.is_dae() {
+            self.dae_config()?.nx
         } else {
             self.ode.nx
-        }
+        })
     }
 
     fn na(&self) -> Result<usize, Error> {
         Ok(self.dae_config()?.algebraic_variable_nominals.len())
-        // self.dae
-        //     .as_ref()
-        //     .map_or(0, |dae| dae.algebraic_variable_nominals.len())
     }
     
-    fn neq(&self) -> usize {
-        self.nx().saturating_add(self.na().unwrap())
+    fn neq(&self) -> Result<usize, Error> {
+        let mut neq = self.nx()?;
+        if self.is_dae() {
+            neq = neq.saturating_add(self.na()?);
+        }
+        Ok(neq)
     }
 
-    fn nz(&self) -> usize {
-        if self.dae_enabled.load(Ordering::Acquire) {
-            self.dae
-                .as_ref()
-                .map_or(0, |dae| dae.nz)
+    fn nz(&self) -> Result<usize, Error>  {
+        Ok(if self.is_dae() {
+            self.dae_config()?.nz
         } else {
             self.ode.nz
-        }
+        })
     }
 
     fn init(&self, knowns: &mut [f64], nominals: &mut [f64], unknowns: Option<&mut [f64]>) -> Result<(), Error> {
-        let dae = self.dae_config()?;
-        let nx = self.nx();
-        let neq = nx.saturating_add(self.na()?);
+        let nx = self.nx()?;
+        let neq = self.neq()?;
         
         validate_length("knowns", knowns.len(), neq)?;
         validate_length("nominals", nominals.len(), neq)?;
         
-        expect_ok!(self.fmu.getFloat64(&dae.known_vrs, knowns));
+        expect_ok!(self.fmu.getFloat64(self.known_vrs(), knowns));
         
         if let Some(unknowns) = unknowns {
             validate_length("unknowns", unknowns.len(), neq)?;
-            expect_ok!(self.fmu.getFloat64(&dae.unknown_vrs, unknowns));
+            expect_ok!(self.fmu.getFloat64(self.unknown_vrs(), unknowns));
         }
 
         let continuous_state_nominals = nominals.try_get_mut(0..nx)?;
@@ -383,19 +379,17 @@ impl ModelEquation for ModelEquations3 {
                 .getNominalsOfContinuousStates(continuous_state_nominals)
         );
 
-        for (i, v) in dae.algebraic_variable_nominals.iter().enumerate() {
-            nominals.set(dae.nx.saturating_add(i), *v)?;
+        if self.is_dae() {
+            let dae = self.dae_config()?;
+            for (i, v) in dae.algebraic_variable_nominals.iter().enumerate() {
+                nominals.set(nx.saturating_add(i), *v)?;
+            }
         }
-
-        // if self.nx > 0 {
-        //     expect_ok!(self.fmu.getContinuousStates(x));
-        //     expect_ok!(self.fmu.getNominalsOfContinuousStates(nominals));
-        // }
         
         Ok(())
     }
 
-    fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error> {
+    fn rhs(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error> {
         if self.is_dae() {
             return Err(Error::Solver("f() may only be called in ODE mode".to_owned()));
         }
@@ -417,13 +411,15 @@ impl ModelEquation for ModelEquations3 {
         Ok(())
     }
 
-    fn g(&self, time: f64, knowns: &[f64], z: &mut [f64]) -> Result<(), Error> {
-        validate_length("knowns", knowns.len(), self.neq())?;
-        validate_length("z", z.len(), self.nz())?;
+    fn root(&self, time: f64, knowns: &[f64], z: &mut [f64]) -> Result<(), Error> {
+        let neq = self.neq()?;
+        let nz = self.nz()?;
+        validate_length("knowns", knowns.len(), neq)?;
+        validate_length("z", z.len(), nz)?;
 
-        if self.nz() > 0 {
+        if nz > 0 {
             expect_ok!(self.fmu.setTime(time));
-            if self.neq() > 0 {
+            if neq > 0 {
                 expect_ok!(self.fmu.setFloat64(self.known_vrs(), knowns));
             }
             expect_ok!(self.fmu.getEventIndicators(z));
@@ -437,7 +433,7 @@ impl ModelEquation for ModelEquations3 {
     }
 
     fn jacobian(&self, time: f64, knowns: &[f64], J: &mut [f64]) -> Result<(), Error> {
-        let neq = self.neq();
+        let neq = self.neq()?;
         validate_length("knowns", knowns.len(), neq)?;
         let expected_jacobian_len = neq
             .checked_mul(neq)

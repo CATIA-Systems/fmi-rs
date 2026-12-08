@@ -314,20 +314,20 @@ macro_rules! expect_ok {
 }
 
 impl ModelEquation for Ode2 {
-    fn nx(&self) -> usize {
-        self.nx
+    fn nx(&self) -> Result<usize, Error> {
+        Ok(self.nx)
     }
     
     fn na(&self) -> Result<usize, Error> {
         Err(Error::Solver("FMI 2.0 does not support DAE".to_owned()))
     }
     
-    fn neq(&self) -> usize {
+    fn neq(&self) -> Result<usize, Error> {
         self.nx()
     }
 
-    fn nz(&self) -> usize {
-        self.nz
+    fn nz(&self) -> Result<usize, Error> {
+        Ok(self.nz)
     }
 
     fn init(&self, x: &mut [f64], nominals: &mut [f64], _unknowns: Option<&mut [f64]>) -> Result<(), Error> {
@@ -341,7 +341,7 @@ impl ModelEquation for Ode2 {
         Ok(())
     }
 
-    fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error> {
+    fn rhs(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error> {
         validate_length("x", x.len(), self.nx)?;
         validate_length("der_x", der_x.len(), self.nx)?;
 
@@ -358,7 +358,7 @@ impl ModelEquation for Ode2 {
         Ok(())
     }
 
-    fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error> {
+    fn root(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error> {
         validate_length("x", x.len(), self.nx)?;
         validate_length("z", z.len(), self.nz)?;
 
