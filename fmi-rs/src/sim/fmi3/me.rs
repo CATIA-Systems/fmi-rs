@@ -340,14 +340,15 @@ impl ModelEquation for ModelEquations3 {
         }
     }
 
-    fn na(&self) -> usize {
-        self.dae
-            .as_ref()
-            .map_or(0, |dae| dae.algebraic_variable_nominals.len())
+    fn na(&self) -> Result<usize, Error> {
+        Ok(self.dae_config()?.algebraic_variable_nominals.len())
+        // self.dae
+        //     .as_ref()
+        //     .map_or(0, |dae| dae.algebraic_variable_nominals.len())
     }
     
     fn neq(&self) -> usize {
-        self.nx().saturating_add(self.na())
+        self.nx().saturating_add(self.na().unwrap())
     }
 
     fn nz(&self) -> usize {
@@ -363,7 +364,7 @@ impl ModelEquation for ModelEquations3 {
     fn init(&self, knowns: &mut [f64], nominals: &mut [f64], unknowns: Option<&mut [f64]>) -> Result<(), Error> {
         let dae = self.dae_config()?;
         let nx = self.nx();
-        let neq = nx.saturating_add(self.na());
+        let neq = nx.saturating_add(self.na()?);
         
         validate_length("knowns", knowns.len(), neq)?;
         validate_length("nominals", nominals.len(), neq)?;

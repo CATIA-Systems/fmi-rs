@@ -236,7 +236,7 @@ impl SolverFactory for IdaSolverFactory {
         let user_data_ptr: *mut c_void = (&mut *dae_user_data as *mut DaeUserData).cast::<c_void>();
         let dae = dae_user_data.dae.as_ref();
 
-        let na = dae.na();
+        let na = dae.na()?;
         let nx = dae.nx();
         let neq = nx.saturating_add(na) as i64; //dae.neq() as i64;
 

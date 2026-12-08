@@ -318,8 +318,8 @@ impl ModelEquation for Ode2 {
         self.nx
     }
     
-    fn na(&self) -> usize {
-        0
+    fn na(&self) -> Result<usize, Error> {
+        Err(Error::Solver("FMI 2.0 does not support DAE".to_owned()))
     }
     
     fn neq(&self) -> usize {

@@ -8,7 +8,7 @@ pub trait ModelEquation {
     fn nx(&self) -> usize;
 
     /// Number of algebraic variables
-    fn na(&self) -> usize;
+    fn na(&self) -> Result<usize, Error>;
 
     /// Number of equations
     fn neq(&self) -> usize;
