@@ -567,7 +567,11 @@ fn create_ode(
         unknown_vrs,    
     };
 
-    let dae = settings.enable_dae.then_some(create_dae(settings)?);
+    let dae = if settings.enable_dae {
+        Some(create_dae(settings)?)
+    } else {
+        None
+    };
 
     let ode = ModelEquations3 {
         fmu,
