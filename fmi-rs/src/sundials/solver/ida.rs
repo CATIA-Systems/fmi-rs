@@ -12,6 +12,7 @@ use crate::sundials::ida::{
 };
 use crate::sundials::ida_ls::{IDASetJacFn, IDASetLinearSolver};
 use crate::sundials::nvector_serial::N_VNew_Serial;
+use crate::sundials::solver::SundialsStatusExt;
 use crate::sundials::sundials_context::{SUNContext_Create, SUNContext_Free};
 use crate::sundials::sundials_linearsolver::{SUNLinSolFree, SUNLinearSolver};
 use crate::sundials::sundials_matrix::{SUNMatDestroy, SUNMatrix};
@@ -62,15 +63,6 @@ macro_rules! expect_ok {
     };
 }
 
-// macro_rules! unwrap_or_return_error {
-//     ($result:expr) => {
-//         match $result {
-//             Ok(v) => v,
-//             Err(_) => { return -1; }
-//         }
-//     };
-// }
-
 extern "C" fn res(
     tt: sunrealtype,
     yy: N_Vector,
@@ -82,15 +74,29 @@ extern "C" fn res(
         return -1;
     }
 
-    unsafe {
-        let dae_user_data = &*user_data.cast::<DaeUserData>();
-        let dae = dae_user_data.dae.as_ref();
-        let knowns = (*yy).as_mut();
-        let unknowns = (*yp).as_mut();
-        let residuals = (*rr).as_mut();
-        dae.residuals(tt, knowns, unknowns, residuals)
-            .map_or(-1, |_| 0)
-    }
+    let result = (|| -> Result<(), Error> {
+        unsafe {
+            let user_data = &*user_data.cast::<DaeUserData>();
+            let model = user_data.dae.as_ref();
+
+            let knowns = (*yy).as_mut();
+            let unknowns = (*yp).as_mut();
+            let residuals = (*rr).as_mut();
+
+            if model.dae_enabled() {
+                model.residuals(tt, knowns, unknowns, residuals)?;
+            } else {
+                model.rhs(tt, knowns, residuals)?;
+                for (residual, unknown) in residuals.iter_mut().zip(unknowns) {
+                    *residual -= *unknown;
+                }
+            }
+            
+            Ok(())
+        }
+    })();
+
+    result.as_sundials_status()
 }
 
 extern "C" fn g(
@@ -115,7 +121,7 @@ extern "C" fn g(
         }
     })();
 
-    result.map_or(-1, |_| 0)
+    result.as_sundials_status()
 }
 
 extern "C" fn jac(
@@ -156,7 +162,7 @@ extern "C" fn jac(
         }
     })();
 
-    result.map_or(-1, |_| 0)
+    result.as_sundials_status()
 }
 
 impl Solver for Ida {
@@ -231,16 +237,17 @@ impl SolverFactory for IdaSolverFactory {
         &self,
         start_time: f64,
         rtol: f64,
-        dae: Arc<dyn ModelEquation>,
+        model: Arc<dyn ModelEquation>,
     ) -> Result<Box<dyn Solver>, Error> {
-        dae.enable_dae(true)?;
-        let mut dae_user_data = Box::new(DaeUserData { dae });
-        let user_data_ptr: *mut c_void = (&mut *dae_user_data as *mut DaeUserData).cast::<c_void>();
-        let dae = dae_user_data.dae.as_ref();
+        if model.supports_dae() {
+            model.enable_dae(true)?;
+        }
 
-        let na = dae.na()?;
-        let nx = dae.nx()?;
-        let neq = nx.saturating_add(na) as i64; //dae.neq() as i64;
+        let mut dae_user_data = Box::new(DaeUserData { dae: model });
+        let user_data_ptr: *mut c_void = (&mut *dae_user_data as *mut DaeUserData).cast::<c_void>();
+        let model = dae_user_data.dae.as_ref();
+
+        let neq = model.neq()? as i64;
 
         unsafe {
             let mut sunctx = std::ptr::null_mut();
@@ -270,7 +277,7 @@ impl SolverFactory for IdaSolverFactory {
             // Initialize vectors
             let nominals = (*avtol).as_mut();
             let unknowns = (*yp).as_mut();
-            dae.init((*yy).as_mut(), nominals, Some(unknowns))?;
+            model.init((*yy).as_mut(), nominals, Some(unknowns))?;
 
             for nominal in nominals.iter_mut() {
                 *nominal *= rtol;
@@ -281,9 +288,9 @@ impl SolverFactory for IdaSolverFactory {
                 "Failed to initilalize IDA"
             );
 
-            if dae.nz()? > 0 {
+            if model.nz()? > 0 {
                 expect_no_error!(
-                    IDARootInit(ida_mem, dae.nz()? as i32, g),
+                    IDARootInit(ida_mem, model.nz()? as i32, g),
                     "Failed to set root function"
                 );
             }

@@ -414,7 +414,7 @@ impl ModelEquation for Ode2 {
         false
     }
 
-    fn enable_dae(&self, use_dae: bool) -> Result<(), Error> {
+    fn enable_dae(&self, _use_dae: bool) -> Result<(), Error> {
         Err(Error::Solver("FMI 2.0 does not support DAE".to_owned()))
     }
     
