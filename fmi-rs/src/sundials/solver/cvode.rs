@@ -57,7 +57,7 @@ pub struct CVodeSolver {
     A: SUNMatrix,
     LS: SUNLinearSolver,
     cvode_mem: *mut c_void,
-    ode_user_data: Box<UserData>,
+    user_data: Box<UserData>,
 }
 
 pub struct CVodeSolverFactory;
@@ -67,7 +67,7 @@ impl SolverFactory for CVodeSolverFactory {
         &self,
         start_time: f64,
         relative_tolerance: f64,
-        ode: Arc<dyn Model>,
+        model: Arc<dyn Model>,
     ) -> Result<Box<dyn Solver>, Error> {
         unsafe {
             let mut sunctx = std::ptr::null_mut();
@@ -80,14 +80,12 @@ impl SolverFactory for CVodeSolverFactory {
             let cvode_mem = CVodeCreate(CV_BDF, sunctx);
             expect_not_null!(cvode_mem, "Failed to create CVODE memory");
 
-            // let ode = Box::new(ode);
+            let nx = model.nx()?;
+            let nz = model.nz()?;
 
-            let nx = ode.nx()?;
-            let nz = ode.nz()?;
-
-            let mut ode_user_data = Box::new(UserData { model: ode });
-            let user_data_ptr = (&mut *ode_user_data as *mut UserData).cast::<c_void>();
-            let ode = ode_user_data.model.as_ref();
+            let mut user_data = Box::new(UserData { model });
+            let user_data_ptr = (&mut *user_data as *mut UserData).cast::<c_void>();
+            let model = user_data.model.as_ref();
 
             expect_no_error!(
                 CVodeSetUserData(cvode_mem, user_data_ptr),
@@ -104,7 +102,7 @@ impl SolverFactory for CVodeSolverFactory {
             let abstol_slice = (*abstol).as_mut();
 
             if nx > 0 {
-                ode.init(x_slice, abstol_slice, None)?;
+                model.init(x_slice, abstol_slice, None)?;
                 for value in abstol_slice.iter_mut() {
                     *value *= relative_tolerance;
                 }
@@ -134,7 +132,7 @@ impl SolverFactory for CVodeSolverFactory {
                 "Failed to set linear solver"
             );
 
-            if nx > 0 && ode.supports_jacobian() {
+            if nx > 0 && model.supports_jacobian() {
                 expect_no_error!(
                     CVodeSetJacFn(cvode_mem, jac),
                     "Failed to set Jacobian function"
@@ -156,7 +154,7 @@ impl SolverFactory for CVodeSolverFactory {
                 A,
                 LS,
                 cvode_mem,
-                ode_user_data,
+                user_data,
             }))
         }
     }
@@ -167,7 +165,7 @@ impl Solver for CVodeSolver {
         unsafe {
             let x = (*self.x).as_mut();
             let abstol = (*self.abstol).as_mut();
-            let ode = self.ode_user_data.model.as_ref();
+            let ode = self.user_data.model.as_ref();
 
             if ode.nx()? > 0 {
                 ode.init(x, abstol, None)?;
@@ -198,7 +196,7 @@ impl Solver for CVodeSolver {
                 return Err(Error::Solver(format!("status {flag}")));
             }
 
-            let x: &[f64] = if self.ode_user_data.model.nx()? > 0 {
+            let x: &[f64] = if self.user_data.model.nx()? > 0 {
                 (*self.x).as_mut()
             } else {
                 &[]

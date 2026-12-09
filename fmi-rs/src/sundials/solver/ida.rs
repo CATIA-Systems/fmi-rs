@@ -36,7 +36,7 @@ pub struct Ida {
     A: SUNMatrix,
     LS: SUNLinearSolver,
     ida_mem: *mut c_void,
-    dae_user_data: Box<UserData>,
+    user_data: Box<UserData>,
 }
 
 macro_rules! expect_no_error {
@@ -112,12 +112,12 @@ extern "C" fn g(
 
     let result = (|| -> Result<(), Error> {
         unsafe {
-            let dae_user_data = &*user_data.cast::<UserData>();
-            let dae = dae_user_data.model.as_ref();
+            let user_data = &*user_data.cast::<UserData>();
+            let model = user_data.model.as_ref();
             let knowns = (*yy).as_mut();
-            let nz = dae.nz()?;
+            let nz = model.nz()?;
             let gout_slice = from_raw_parts_mut(gout, nz);
-            dae.root(t, knowns, gout_slice)
+            model.root(t, knowns, gout_slice)
         }
     })();
 
@@ -142,15 +142,15 @@ extern "C" fn jac(
 
     let result = (|| -> Result<(), Error> {
         unsafe {
-            let dae_user_data = &*user_data.cast::<UserData>();
-            let dae = dae_user_data.model.as_ref();
+            let user_data = &*user_data.cast::<UserData>();
+            let model = user_data.model.as_ref();
             let y = (*yy).as_mut();
             let J = (*JJ).as_mut();
 
-            dae.jacobian(tt, y, J)?;
+            model.jacobian(tt, y, J)?;
 
-            let neq = dae.neq()?;
-            let nx = dae.nx()?;
+            let neq = model.neq()?;
+            let nx = model.nx()?;
 
             for i in 0..nx {
                 let index = i.saturating_mul(neq).saturating_add(i);
@@ -197,7 +197,7 @@ impl Solver for Ida {
             let absolut_tolerances = (*self.avtol).as_mut();
             let unknowns = (*self.yp).as_mut();
 
-            let dae = self.dae_user_data.model.as_ref();
+            let dae = self.user_data.model.as_ref();
             dae.init(knowns, absolut_tolerances, Some(unknowns))?;
 
             for absolut_tolerance in absolut_tolerances.iter_mut() {
@@ -326,7 +326,7 @@ impl SolverFactory for IdaSolverFactory {
                 A,
                 LS,
                 ida_mem,
-                dae_user_data: user_data,
+                user_data,
             };
 
             Ok(Box::new(ida))
