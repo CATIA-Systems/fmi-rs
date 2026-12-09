@@ -142,11 +142,7 @@ impl Model for Model3 {
         Ok(())
     }
 
-    fn apply_state(
-        &self,
-        time: f64,
-        knowns: &[f64],
-    ) -> Result<(), Error> {
+    fn apply_state(&self, time: f64, knowns: &[f64]) -> Result<(), Error> {
         let nx = self.nx()?;
         validate_length("knowns", knowns.len(), self.neq()?)?;
 

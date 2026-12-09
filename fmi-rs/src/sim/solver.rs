@@ -178,7 +178,7 @@ impl Solver for ForwardEuler {
         }
 
         let mut is_state_event = false;
-        
+
         while time + self.fixed_step_size < next_time
             || relative_eq(
                 time + self.fixed_step_size,

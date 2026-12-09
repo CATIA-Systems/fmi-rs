@@ -107,11 +107,7 @@ impl Model for Model2 {
         Ok(())
     }
 
-    fn apply_state(
-        &self,
-        time: f64,
-        knowns: &[f64],
-    ) -> Result<(), Error> {
+    fn apply_state(&self, time: f64, knowns: &[f64]) -> Result<(), Error> {
         validate_length("knowns", knowns.len(), self.nx)?;
 
         expect_ok!(self.fmu.setTime(time));
@@ -119,7 +115,7 @@ impl Model for Model2 {
         if self.nx > 0 {
             expect_ok!(self.fmu.setContinuousStates(knowns));
         }
-        
+
         if let Some(input) = &self.input {
             input.set_continuous_inputs(time, false, &self.fmu)?;
         }

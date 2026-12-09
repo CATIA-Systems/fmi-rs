@@ -155,7 +155,7 @@ pub fn simulate<S: SolverFactory>(
 
         let is_state_event;
         (time, is_state_event) = solver.step(next_communication_point)?;
-        
+
         let is_input_event =
             next_input_event_time.is_some_and(|t| relative_eq(t, time, relative_tolerance));
 
