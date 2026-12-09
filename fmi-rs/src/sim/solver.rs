@@ -16,13 +16,16 @@ pub trait Model {
     /// Number of event indicators
     fn nz(&self) -> Result<usize, Error>;
 
-    /// Initializes the state, nominal values, and optional algebraic unknowns.
+    /// Initializes the knowns, nominal values, and optionally unknowns.
     fn init(
         &self,
         knowns: &mut [f64],
         nominals: &mut [f64],
         unknowns: Option<&mut [f64]>,
     ) -> Result<(), Error>;
+
+    /// Applies an accepted solver state, time, and inputs to the model.
+    fn apply_state(&self, time: f64, knowns: &[f64]) -> Result<(), Error>;
 
     /// Evaluates the time derivatives of the continuous states.
     fn rhs(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error>;
@@ -57,7 +60,7 @@ pub trait Model {
 
 pub trait Solver {
     fn reset(&mut self, time: f64) -> Result<(), Error>;
-    fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), Error>;
+    fn step(&mut self, next_time: f64) -> Result<(f64, bool), Error>;
 }
 
 pub trait SolverFactory {
@@ -159,7 +162,7 @@ impl Solver for ForwardEuler {
         Ok(())
     }
 
-    fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), Error> {
+    fn step(&mut self, next_time: f64) -> Result<(f64, bool), Error> {
         let mut time = self.start_time + self.n_steps as f64 * self.fixed_step_size;
 
         if next_time - time < self.fixed_step_size
@@ -174,6 +177,8 @@ impl Solver for ForwardEuler {
             )));
         }
 
+        let mut is_state_event = false;
+        
         while time + self.fixed_step_size < next_time
             || relative_eq(
                 time + self.fixed_step_size,
@@ -184,12 +189,16 @@ impl Solver for ForwardEuler {
             let (time_reached, state_event) = self.do_fixed_step()?;
 
             if state_event {
-                return Ok((time_reached, &self.x, true));
+                time = time_reached;
+                is_state_event = true;
+                break;
             }
 
             time = time_reached;
         }
 
-        Ok((time, &self.x, false))
+        self.model.apply_state(time, &self.x)?;
+
+        Ok((time, is_state_event))
     }
 }

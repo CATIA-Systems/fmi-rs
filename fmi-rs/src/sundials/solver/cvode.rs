@@ -1,5 +1,5 @@
-use crate::sim::Error;
 use crate::sim::solver::{Model, Solver, SolverFactory};
+use crate::sim::{Error, SimulationSliceExt};
 use crate::sundials::cvode::CV_BDF;
 use crate::sundials::nvector_serial::{NV_DATA_S, NV_LENGTH_S};
 use crate::sundials::{
@@ -186,7 +186,7 @@ impl Solver for CVodeSolver {
         Ok(())
     }
 
-    fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), Error> {
+    fn step(&mut self, next_time: f64) -> Result<(f64, bool), Error> {
         unsafe {
             let mut tret = 0.0;
 
@@ -196,13 +196,11 @@ impl Solver for CVodeSolver {
                 return Err(Error::Solver(format!("status {flag}")));
             }
 
-            let x: &[f64] = if self.user_data.model.nx()? > 0 {
-                (*self.x).as_mut()
-            } else {
-                &[]
-            };
+            let nx = self.user_data.model.nx()?;
+            let x = (*self.x).as_mut().try_get(0..nx)?;
+            self.user_data.model.apply_state(tret, x)?;
 
-            Ok((tret, x, flag == CV_ROOT_RETURN))
+            Ok((tret, flag == CV_ROOT_RETURN))
         }
     }
 }

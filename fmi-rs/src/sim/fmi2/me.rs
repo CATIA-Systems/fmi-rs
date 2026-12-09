@@ -156,24 +156,14 @@ pub fn simulate<S: SolverFactory>(
             relative_tolerance,
         );
 
-        let (x, is_state_event);
-        (time, x, is_state_event) = solver.step(next_communication_point)?;
+        let is_state_event;
+        (time, is_state_event) = solver.step(next_communication_point)?;
 
         let is_input_event =
             next_input_event_time.is_some_and(|t| relative_eq(t, time, relative_tolerance));
 
         let is_time_event =
             next_event_time.is_some_and(|t| relative_eq(t, time, relative_tolerance));
-
-        call(fmu.setTime(time))?;
-
-        if !x.is_empty() {
-            call(fmu.setContinuousStates(x))?;
-        }
-
-        if let Some(input) = &input {
-            input.set_continuous_inputs(time, false, &fmu)?;
-        }
 
         if relative_eq(time, next_regular_point, relative_tolerance) {
             n_steps = n_steps.saturating_add(1);

@@ -6,8 +6,8 @@ use crate::fmi3::native::{NativeLibrary, PLATFORM_TUPLE};
 use crate::platform_binary_path;
 use crate::sim::fmi3::model::create_model;
 use crate::sim::fmi3::{SimulationSettings, call, set_start_values};
-use crate::sim::solver::{Model, SolverFactory};
-use crate::sim::{Error, SimulationSliceExt, next_communication_point, next_regular_point};
+use crate::sim::solver::SolverFactory;
+use crate::sim::{Error, next_communication_point, next_regular_point};
 use crate::{
     fmi3::FMU3,
     sim::{
@@ -153,33 +153,14 @@ pub fn simulate<S: SolverFactory>(
             relative_tolerance,
         );
 
-        let (knowns, is_state_event);
-        (time, knowns, is_state_event) = solver.step(next_communication_point)?;
-
+        let is_state_event;
+        (time, is_state_event) = solver.step(next_communication_point)?;
+        
         let is_input_event =
             next_input_event_time.is_some_and(|t| relative_eq(t, time, relative_tolerance));
 
         let is_time_event =
             next_event_time.is_some_and(|t| relative_eq(t, time, relative_tolerance));
-
-        call(fmu.setTime(time))?;
-
-        if !knowns.is_empty() {
-            let continuous_states = knowns.try_get(0..model.nx()?)?;
-            call(fmu.setContinuousStates(continuous_states))?;
-
-            if model.dae_enabled() {
-                let algebraic_variable_vrs = model.algebraic_variable_vrs();
-                if !algebraic_variable_vrs.is_empty() {
-                    let algebraic_variables = knowns.try_get(model.nx()?..)?;
-                    call(fmu.setFloat64(algebraic_variable_vrs, algebraic_variables))?;
-                }
-            }
-        }
-
-        if let Some(input) = &input {
-            input.set_continuous_inputs(time, false, &fmu)?;
-        }
 
         if relative_eq(time, next_regular_point, relative_tolerance) {
             n_steps = n_steps.saturating_add(1);

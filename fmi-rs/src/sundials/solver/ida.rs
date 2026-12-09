@@ -180,7 +180,7 @@ extern "C" fn jac(
 }
 
 impl Solver for Ida {
-    fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), Error> {
+    fn step(&mut self, next_time: f64) -> Result<(f64, bool), Error> {
         unsafe {
             let mut tret = 0.0;
 
@@ -201,13 +201,13 @@ impl Solver for Ida {
                 return Err(Error::Solver(format!("IDASolve failed with code {retval}")));
             }
 
-            let knowns: &[f64] = if self.user_data.model.neq()? == 0 {
-                &[]
-            } else {
-                (*self.yy).as_mut()
-            };
+            let model = self.user_data.model.as_ref();
+            let neq = model.neq()?;
+            let knowns = (*self.yy).as_mut().try_get(0..neq)?;
 
-            Ok((tret, knowns, retval == IDA_ROOT_RETURN))
+            model.apply_state(tret, knowns)?;
+
+            Ok((tret, retval == IDA_ROOT_RETURN))
         }
     }
 

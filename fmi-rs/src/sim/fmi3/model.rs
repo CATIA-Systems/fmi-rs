@@ -142,6 +142,37 @@ impl Model for Model3 {
         Ok(())
     }
 
+    fn apply_state(
+        &self,
+        time: f64,
+        knowns: &[f64],
+    ) -> Result<(), Error> {
+        let nx = self.nx()?;
+        validate_length("knowns", knowns.len(), self.neq()?)?;
+
+        expect_ok!(self.fmu.setTime(time));
+
+        if nx > 0 {
+            expect_ok!(self.fmu.setContinuousStates(knowns.try_get(0..nx)?));
+        }
+
+        if self.dae_enabled() {
+            let algebraic_variable_vrs = self.algebraic_variable_vrs();
+            if !algebraic_variable_vrs.is_empty() {
+                expect_ok!(
+                    self.fmu
+                        .setFloat64(algebraic_variable_vrs, knowns.try_get(nx..)?)
+                );
+            }
+        }
+
+        if let Some(input) = &self.input {
+            input.set_continuous_inputs(time, false, &self.fmu)?;
+        }
+
+        Ok(())
+    }
+
     fn rhs(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error> {
         if self.is_dae() {
             return Err(Error::Solver(

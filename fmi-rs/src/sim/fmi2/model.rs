@@ -107,6 +107,26 @@ impl Model for Model2 {
         Ok(())
     }
 
+    fn apply_state(
+        &self,
+        time: f64,
+        knowns: &[f64],
+    ) -> Result<(), Error> {
+        validate_length("knowns", knowns.len(), self.nx)?;
+
+        expect_ok!(self.fmu.setTime(time));
+
+        if self.nx > 0 {
+            expect_ok!(self.fmu.setContinuousStates(knowns));
+        }
+        
+        if let Some(input) = &self.input {
+            input.set_continuous_inputs(time, false, &self.fmu)?;
+        }
+
+        Ok(())
+    }
+
     fn rhs(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error> {
         validate_length("x", x.len(), self.nx)?;
         validate_length("der_x", der_x.len(), self.nx)?;
