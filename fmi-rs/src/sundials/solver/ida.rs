@@ -17,7 +17,7 @@ use crate::sundials::sundials_context::{SUNContext_Create, SUNContext_Free};
 use crate::sundials::sundials_linearsolver::{SUNLinSolFree, SUNLinearSolver};
 use crate::sundials::sundials_matrix::{SUNMatDestroy, SUNMatrix};
 use crate::sundials::sundials_nvector::{N_VDestroy, N_Vector};
-use crate::sundials::sundials_types::{SUN_COMM_NULL, SUNContext, sunrealtype};
+use crate::sundials::sundials_types::{SUN_COMM_NULL, SUNContext, sunindextype, sunrealtype};
 use crate::sundials::sunlinsol_dense::SUNLinSol_Dense;
 use crate::sundials::sunmatrix_dense::SUNDenseMatrix;
 use crate::{fmi3::FMU3, sim::fmi3::input::StaticInput};
@@ -82,6 +82,12 @@ extern "C" fn res(
             let knowns = (*yy).as_mut();
             let unknowns = (*yp).as_mut();
             let residuals = (*rr).as_mut();
+            let neq = model.neq()?;
+
+            if neq == 0 {
+                *residuals.try_get_mut(0)? = *unknowns.try_get(0)?;
+                return Ok(());
+            }
 
             if model.dae_enabled() {
                 model.residuals(tt, knowns, unknowns, residuals)?;
@@ -117,6 +123,7 @@ extern "C" fn g(
             let knowns = (*yy).as_mut();
             let nz = model.nz()?;
             let gout_slice = from_raw_parts_mut(gout, nz);
+            let knowns = knowns.try_get_mut(0..model.neq()?)?;
             model.root(t, knowns, gout_slice)
         }
     })();
@@ -146,10 +153,17 @@ extern "C" fn jac(
             let model = user_data.model.as_ref();
             let y = (*yy).as_mut();
             let J = (*JJ).as_mut();
+            let neq = model.neq()?;
 
+            if neq == 0 {
+                *J.try_get_mut(0)? = cj;
+                return Ok(());
+            }
+
+            let y = y.try_get_mut(0..neq)?;
+            let J = J.try_get_mut(0..neq.saturating_mul(neq))?;
             model.jacobian(tt, y, J)?;
 
-            let neq = model.neq()?;
             let nx = model.nx()?;
 
             for i in 0..nx {
@@ -187,7 +201,13 @@ impl Solver for Ida {
                 return Err(Error::Solver(format!("IDASolve failed with code {retval}")));
             }
 
-            Ok((tret, (*self.yy).as_mut(), retval == IDA_ROOT_RETURN))
+            let knowns: &[f64] = if self.user_data.model.neq()? == 0 {
+                &[]
+            } else {
+                (*self.yy).as_mut()
+            };
+
+            Ok((tret, knowns, retval == IDA_ROOT_RETURN))
         }
     }
 
@@ -197,11 +217,18 @@ impl Solver for Ida {
             let absolut_tolerances = (*self.avtol).as_mut();
             let unknowns = (*self.yp).as_mut();
 
-            let dae = self.user_data.model.as_ref();
-            dae.init(knowns, absolut_tolerances, Some(unknowns))?;
+            let model = self.user_data.model.as_ref();
 
-            for absolut_tolerance in absolut_tolerances.iter_mut() {
-                *absolut_tolerance *= self.rtol;
+            if model.neq()? == 0 {
+                knowns.fill(0.0);
+                unknowns.fill(0.0);
+                absolut_tolerances.fill(1.0);
+            } else {
+                model.init(knowns, absolut_tolerances, Some(unknowns))?;
+
+                for absolut_tolerance in absolut_tolerances.iter_mut() {
+                    *absolut_tolerance *= self.rtol;
+                }
             }
 
             expect_no_error!(IDAReInit(self.ida_mem, time, self.yy, self.yp), "");
@@ -247,7 +274,8 @@ impl SolverFactory for IdaSolverFactory {
         let user_data_ptr: *mut c_void = (&mut *user_data as *mut UserData).cast::<c_void>();
         let model = user_data.model.as_ref();
 
-        let neq = model.neq()? as i64;
+        let neq = model.neq()?;
+        let ny = neq.max(1) as sunindextype; // add dummy variable
 
         unsafe {
             let mut sunctx = std::ptr::null_mut();
@@ -262,25 +290,31 @@ impl SolverFactory for IdaSolverFactory {
 
             // Allocate N-vectors
             let yy: *mut crate::sundials::sundials_nvector::_generic_N_Vector =
-                N_VNew_Serial(neq, sunctx);
+                N_VNew_Serial(ny, sunctx);
             expect_not_null!(yy, "Failed to create yy vector");
 
-            let yp = N_VNew_Serial(neq, sunctx);
+            let yp = N_VNew_Serial(ny, sunctx);
             expect_not_null!(yp, "Failed to create yp vector");
 
-            let avtol = N_VNew_Serial(neq, sunctx);
+            let avtol = N_VNew_Serial(ny, sunctx);
             expect_not_null!(avtol, "Failed to create avtol vector");
 
-            let A = SUNDenseMatrix(neq, neq, sunctx);
+            let A = SUNDenseMatrix(ny, ny, sunctx);
             expect_not_null!(A, "Failed to create A matrix");
 
             // Initialize vectors
             let nominals = (*avtol).as_mut();
             let unknowns = (*yp).as_mut();
-            model.init((*yy).as_mut(), nominals, Some(unknowns))?;
 
-            for nominal in nominals.iter_mut() {
-                *nominal *= rtol;
+            if neq == 0 {
+                (*yy).as_mut().fill(0.0);
+                unknowns.fill(0.0);
+                nominals.fill(1.0);
+            } else {
+                model.init((*yy).as_mut(), nominals, Some(unknowns))?;
+                for nominal in nominals.iter_mut() {
+                    *nominal *= rtol;
+                }
             }
 
             expect_no_error!(
