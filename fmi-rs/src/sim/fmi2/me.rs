@@ -333,17 +333,22 @@ impl Model for Model2 {
 
     fn init(
         &self,
-        x: &mut [f64],
+        knowns: &mut [f64],
         nominals: &mut [f64],
-        _unknowns: Option<&mut [f64]>,
+        unknowns: Option<&mut [f64]>,
     ) -> Result<(), Error> {
-        validate_length("x", x.len(), self.nx)?;
+        validate_length("x", knowns.len(), self.nx)?;
         validate_length("nominals", nominals.len(), self.nx)?;
-
+        
         if self.nx > 0 {
-            expect_ok!(self.fmu.getContinuousStates(x));
+            expect_ok!(self.fmu.getContinuousStates(knowns));
             expect_ok!(self.fmu.getNominalsOfContinuousStates(nominals));
+            if let Some(unknowns) = unknowns {
+                validate_length("unknowns", unknowns.len(), self.nx)?;
+                expect_ok!(self.fmu.getDerivatives(unknowns));
+            }
         }
+
         Ok(())
     }
 
