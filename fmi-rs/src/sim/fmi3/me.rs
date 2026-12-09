@@ -80,13 +80,6 @@ pub fn simulate<S: SolverFactory>(
         &fmu,
     )?;
 
-    // let (_dae, algebraic_variable_vrs) = if settings.enable_dae {
-    //     let (dae, vrs) = create_dae(settings, input.clone(), fmu.clone())?;
-    //     (Some(dae), vrs)
-    // } else {
-    //     (None, vec![])
-    // };
-
     call(fmu.enterInitializationMode(
         if settings.set_tolerance {
             Some(settings.tolerance)
@@ -459,7 +452,6 @@ impl Model for Model3 {
         }
 
         expect_ok!(self.fmu.setFloat64(self.known_vrs(), knowns));
-        // expect_ok!(self.fmu.setContinuousStates(x));
 
         for i in 0..neq {
             let mut seed = vec![0.0; neq];

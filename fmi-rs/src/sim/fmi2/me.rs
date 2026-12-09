@@ -125,10 +125,10 @@ pub fn simulate<S: SolverFactory>(
         call(fmu.enterContinuousTimeMode())?;
     }
 
-    let ode = create_ode(settings, input.clone(), fmu.clone())?;
+    let model = create_model(settings, input.clone(), fmu.clone())?;
 
     #[allow(clippy::arc_with_non_send_sync)]
-    let mut solver = solver_factory.create(time, settings.tolerance, Arc::new(ode))?;
+    let mut solver = solver_factory.create(time, settings.tolerance, Arc::new(model))?;
 
     let mut n_steps = 0;
 
@@ -171,7 +171,7 @@ pub fn simulate<S: SolverFactory>(
             call(fmu.setContinuousStates(x))?;
         }
 
-        if is_input_event && let Some(input) = &input {
+        if let Some(input) = &input {
             input.set_continuous_inputs(time, false, &fmu)?;
         }
 
@@ -258,7 +258,7 @@ pub fn simulate<S: SolverFactory>(
     Ok(())
 }
 
-fn create_ode(
+fn create_model(
     settings: &SimulationSettings,
     input: Option<Arc<StaticInput>>,
     fmu: Arc<FMU2<ME>>,
