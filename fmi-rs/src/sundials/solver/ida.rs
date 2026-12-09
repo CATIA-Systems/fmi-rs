@@ -1,25 +1,33 @@
 use std::ffi::c_void;
 use std::slice::from_raw_parts_mut;
+use std::sync::Arc;
 
 use crate::Error;
 use crate::fmi3::types::{fmi3Status, fmi3ValueReference};
-use crate::sim::solver::{Dae, Ode, Solver, SolverFactory};
+use crate::sim::SimulationSliceExt;
+use crate::sim::solver::{Model, Solver, SolverFactory};
 use crate::sundials::ida::{
     IDA_NORMAL, IDA_ROOT_RETURN, IDA_SUCCESS, IDA_TSTOP_RETURN, IDACreate, IDAFree, IDAInit,
     IDAReInit, IDARootInit, IDASVtolerances, IDASetUserData, IDASolve,
 };
 use crate::sundials::ida_ls::{IDASetJacFn, IDASetLinearSolver};
 use crate::sundials::nvector_serial::N_VNew_Serial;
+use crate::sundials::solver::SundialsStatusExt;
 use crate::sundials::sundials_context::{SUNContext_Create, SUNContext_Free};
 use crate::sundials::sundials_linearsolver::{SUNLinSolFree, SUNLinearSolver};
 use crate::sundials::sundials_matrix::{SUNMatDestroy, SUNMatrix};
 use crate::sundials::sundials_nvector::{N_VDestroy, N_Vector};
-use crate::sundials::sundials_types::{SUN_COMM_NULL, SUNContext, sunrealtype};
+use crate::sundials::sundials_types::{SUN_COMM_NULL, SUNContext, sunindextype, sunrealtype};
 use crate::sundials::sunlinsol_dense::SUNLinSol_Dense;
 use crate::sundials::sunmatrix_dense::SUNDenseMatrix;
 use crate::{fmi3::FMU3, sim::fmi3::input::StaticInput};
 
-pub struct Ida<D: Dae> {
+/// Sized wrapper for Model
+struct UserData {
+    model: Arc<dyn Model>,
+}
+
+pub struct Ida {
     sunctx: SUNContext,
     yy: N_Vector,
     yp: N_Vector,
@@ -28,7 +36,7 @@ pub struct Ida<D: Dae> {
     A: SUNMatrix,
     LS: SUNLinearSolver,
     ida_mem: *mut c_void,
-    dae: Box<D>,
+    user_data: Box<UserData>,
 }
 
 macro_rules! expect_no_error {
@@ -55,7 +63,7 @@ macro_rules! expect_ok {
     };
 }
 
-extern "C" fn res<D: Dae>(
+extern "C" fn res(
     tt: sunrealtype,
     yy: N_Vector,
     yp: N_Vector,
@@ -66,14 +74,38 @@ extern "C" fn res<D: Dae>(
         return -1;
     }
 
-    unsafe {
-        let dae: &D = &*(user_data as *const D);
-        dae.residuals(tt, (*yy).as_mut(), (*yp).as_mut(), (*rr).as_mut())
-            .map_or(-1, |_| 0)
-    }
+    let result = (|| -> Result<(), Error> {
+        unsafe {
+            let user_data = &*user_data.cast::<UserData>();
+            let model = user_data.model.as_ref();
+
+            let knowns = (*yy).as_mut();
+            let unknowns = (*yp).as_mut();
+            let residuals = (*rr).as_mut();
+            let neq = model.neq()?;
+
+            if neq == 0 {
+                *residuals.try_get_mut(0)? = *unknowns.try_get(0)?;
+                return Ok(());
+            }
+
+            if model.dae_enabled() {
+                model.residuals(tt, knowns, unknowns, residuals)?;
+            } else {
+                model.rhs(tt, knowns, residuals)?;
+                for (residual, unknown) in residuals.iter_mut().zip(unknowns) {
+                    *residual -= *unknown;
+                }
+            }
+
+            Ok(())
+        }
+    })();
+
+    result.as_sundials_status()
 }
 
-extern "C" fn g<D: Dae>(
+extern "C" fn g(
     t: sunrealtype,
     yy: N_Vector,
     _yp: N_Vector,
@@ -84,15 +116,22 @@ extern "C" fn g<D: Dae>(
         return -1;
     }
 
-    unsafe {
-        let dae: &D = &*(user_data as *const D);
-        let knowns = (*yy).as_mut();
-        let gout_slice = from_raw_parts_mut(gout, dae.nz());
-        dae.root(t, knowns, gout_slice).map_or(-1, |_| 0)
-    }
+    let result = (|| -> Result<(), Error> {
+        unsafe {
+            let user_data = &*user_data.cast::<UserData>();
+            let model = user_data.model.as_ref();
+            let knowns = (*yy).as_mut();
+            let nz = model.nz()?;
+            let gout_slice = from_raw_parts_mut(gout, nz);
+            let knowns = knowns.try_get_mut(0..model.neq()?)?;
+            model.root(t, knowns, gout_slice)
+        }
+    })();
+
+    result.as_sundials_status()
 }
 
-extern "C" fn jac<D: Dae>(
+extern "C" fn jac(
     tt: sunrealtype,
     cj: sunrealtype,
     yy: N_Vector,
@@ -108,16 +147,40 @@ extern "C" fn jac<D: Dae>(
         return -1;
     }
 
-    unsafe {
-        let dae: &D = &*(user_data as *const D);
-        let y = (*yy).as_mut();
-        let J = (*JJ).as_mut();
-        dae.jacobian(tt, y, cj, J).map_or(-1, |_| 0)
-    }
+    let result = (|| -> Result<(), Error> {
+        unsafe {
+            let user_data = &*user_data.cast::<UserData>();
+            let model = user_data.model.as_ref();
+            let y = (*yy).as_mut();
+            let J = (*JJ).as_mut();
+            let neq = model.neq()?;
+
+            if neq == 0 {
+                *J.try_get_mut(0)? = cj;
+                return Ok(());
+            }
+
+            let y = y.try_get_mut(0..neq)?;
+            let J = J.try_get_mut(0..neq.saturating_mul(neq))?;
+            model.jacobian(tt, y, J)?;
+
+            let nx = model.nx()?;
+
+            for i in 0..nx {
+                let index = i.saturating_mul(neq).saturating_add(i);
+                let element = J.try_get_mut(index)?;
+                *element -= cj;
+            }
+
+            Ok(())
+        }
+    })();
+
+    result.as_sundials_status()
 }
 
-impl<D: Dae> Solver for Ida<D> {
-    fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), Error> {
+impl Solver for Ida {
+    fn step(&mut self, next_time: f64) -> Result<(f64, bool), Error> {
         unsafe {
             let mut tret = 0.0;
 
@@ -138,7 +201,13 @@ impl<D: Dae> Solver for Ida<D> {
                 return Err(Error::Solver(format!("IDASolve failed with code {retval}")));
             }
 
-            Ok((tret, (*self.yy).as_mut(), retval == IDA_ROOT_RETURN))
+            let model = self.user_data.model.as_ref();
+            let neq = model.neq()?;
+            let knowns = (*self.yy).as_mut().try_get(0..neq)?;
+
+            model.apply_state(tret, knowns)?;
+
+            Ok((tret, retval == IDA_ROOT_RETURN))
         }
     }
 
@@ -148,10 +217,18 @@ impl<D: Dae> Solver for Ida<D> {
             let absolut_tolerances = (*self.avtol).as_mut();
             let unknowns = (*self.yp).as_mut();
 
-            self.dae.init(knowns, absolut_tolerances, unknowns)?;
+            let model = self.user_data.model.as_ref();
 
-            for absolut_tolerance in absolut_tolerances.iter_mut() {
-                *absolut_tolerance *= self.rtol;
+            if model.neq()? == 0 {
+                knowns.fill(0.0);
+                unknowns.fill(0.0);
+                absolut_tolerances.fill(1.0);
+            } else {
+                model.init(knowns, absolut_tolerances, Some(unknowns))?;
+
+                for absolut_tolerance in absolut_tolerances.iter_mut() {
+                    *absolut_tolerance *= self.rtol;
+                }
             }
 
             expect_no_error!(IDAReInit(self.ida_mem, time, self.yy, self.yp), "");
@@ -166,7 +243,7 @@ impl<D: Dae> Solver for Ida<D> {
     }
 }
 
-impl<D: Dae> Drop for Ida<D> {
+impl Drop for Ida {
     fn drop(&mut self) {
         unsafe {
             IDAFree(&mut self.ida_mem);
@@ -183,15 +260,22 @@ impl<D: Dae> Drop for Ida<D> {
 pub struct IdaSolverFactory;
 
 impl SolverFactory for IdaSolverFactory {
-    fn create<'a, O: Ode + 'a, D: Dae + 'a>(
+    fn create(
         &self,
         start_time: f64,
         rtol: f64,
-        _ode: O,
-        dae: Option<D>,
-    ) -> Result<Box<dyn Solver + 'a>, Error> {
-        let dae = dae.ok_or_else(|| Error::Solver("No DAE provided".to_owned()))?;
-        let neq = dae.neq() as i64;
+        model: Arc<dyn Model>,
+    ) -> Result<Box<dyn Solver>, Error> {
+        if model.supports_dae() {
+            model.enable_dae(true)?;
+        }
+
+        let mut user_data = Box::new(UserData { model });
+        let user_data_ptr: *mut c_void = (&mut *user_data as *mut UserData).cast::<c_void>();
+        let model = user_data.model.as_ref();
+
+        let neq = model.neq()?;
+        let ny = neq.max(1) as sunindextype; // add dummy variable
 
         unsafe {
             let mut sunctx = std::ptr::null_mut();
@@ -206,34 +290,41 @@ impl SolverFactory for IdaSolverFactory {
 
             // Allocate N-vectors
             let yy: *mut crate::sundials::sundials_nvector::_generic_N_Vector =
-                N_VNew_Serial(neq, sunctx);
+                N_VNew_Serial(ny, sunctx);
             expect_not_null!(yy, "Failed to create yy vector");
 
-            let yp = N_VNew_Serial(neq, sunctx);
+            let yp = N_VNew_Serial(ny, sunctx);
             expect_not_null!(yp, "Failed to create yp vector");
 
-            let avtol = N_VNew_Serial(neq, sunctx);
+            let avtol = N_VNew_Serial(ny, sunctx);
             expect_not_null!(avtol, "Failed to create avtol vector");
 
-            let A = SUNDenseMatrix(neq, neq, sunctx);
+            let A = SUNDenseMatrix(ny, ny, sunctx);
             expect_not_null!(A, "Failed to create A matrix");
 
             // Initialize vectors
             let nominals = (*avtol).as_mut();
-            dae.init((*yy).as_mut(), nominals, (*yp).as_mut())?;
+            let unknowns = (*yp).as_mut();
 
-            for nominal in nominals.iter_mut() {
-                *nominal *= rtol;
+            if neq == 0 {
+                (*yy).as_mut().fill(0.0);
+                unknowns.fill(0.0);
+                nominals.fill(1.0);
+            } else {
+                model.init((*yy).as_mut(), nominals, Some(unknowns))?;
+                for nominal in nominals.iter_mut() {
+                    *nominal *= rtol;
+                }
             }
 
             expect_no_error!(
-                IDAInit(ida_mem, res::<D>, start_time, yy, yp),
+                IDAInit(ida_mem, res, start_time, yy, yp),
                 "Failed to initilalize IDA"
             );
 
-            if dae.nz() > 0 {
+            if model.nz()? > 0 {
                 expect_no_error!(
-                    IDARootInit(ida_mem, dae.nz() as i32, g::<D>),
+                    IDARootInit(ida_mem, model.nz()? as i32, g),
                     "Failed to set root function"
                 );
             }
@@ -251,17 +342,12 @@ impl SolverFactory for IdaSolverFactory {
                 "Failed to attach the matrix and linear solver"
             );
 
-            expect_no_error!(
-                IDASetJacFn(ida_mem, jac::<D>),
-                "Failed to set Jacobian routine"
-            );
-
-            let dae = Box::new(dae);
-
-            let user_data: *const D = &*dae;
+            if model.supports_jacobian() {
+                expect_no_error!(IDASetJacFn(ida_mem, jac), "Failed to set Jacobian routine");
+            }
 
             expect_no_error!(
-                IDASetUserData(ida_mem, user_data as *mut c_void),
+                IDASetUserData(ida_mem, user_data_ptr),
                 "Failed to set user data"
             );
 
@@ -274,7 +360,7 @@ impl SolverFactory for IdaSolverFactory {
                 A,
                 LS,
                 ida_mem,
-                dae,
+                user_data,
             };
 
             Ok(Box::new(ida))

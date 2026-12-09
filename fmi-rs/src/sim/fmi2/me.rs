@@ -4,16 +4,16 @@ use crate::{
     fmi2::{
         FMU2, ME,
         log::DefaultLogger,
-        types::{fmi2False, fmi2Real, fmi2Status, fmi2ValueReference},
+        types::{fmi2False, fmi2Real},
     },
     sim::{
-        Error, SimulationSliceExt,
+        Error,
         fmi2::{
-            SimulationSettings, call, input::StaticInput, read_initial_fmu_state,
-            recorder::Recorder, set_start_values, write_final_fmu_state,
+            SimulationSettings, call, input::StaticInput, model::create_model,
+            read_initial_fmu_state, recorder::Recorder, set_start_values, write_final_fmu_state,
         },
         next_communication_point, next_regular_point, relative_eq, relative_ge, relative_le,
-        solver::{DummyDae, Ode, SolverFactory},
+        solver::SolverFactory,
         validate_simulation_steps,
     },
 };
@@ -125,9 +125,10 @@ pub fn simulate<S: SolverFactory>(
         call(fmu.enterContinuousTimeMode())?;
     }
 
-    let ode = create_ode(settings, input.clone(), &fmu)?;
+    let model = create_model(settings, input.clone(), fmu.clone())?;
 
-    let mut solver = solver_factory.create(time, settings.tolerance, ode, None::<DummyDae>)?;
+    #[allow(clippy::arc_with_non_send_sync)]
+    let mut solver = solver_factory.create(time, settings.tolerance, Arc::new(model))?;
 
     let mut n_steps = 0;
 
@@ -155,24 +156,14 @@ pub fn simulate<S: SolverFactory>(
             relative_tolerance,
         );
 
-        let (x, is_state_event);
-        (time, x, is_state_event) = solver.step(next_communication_point)?;
+        let is_state_event;
+        (time, is_state_event) = solver.step(next_communication_point)?;
 
         let is_input_event =
             next_input_event_time.is_some_and(|t| relative_eq(t, time, relative_tolerance));
 
         let is_time_event =
             next_event_time.is_some_and(|t| relative_eq(t, time, relative_tolerance));
-
-        call(fmu.setTime(time))?;
-
-        if !x.is_empty() {
-            call(fmu.setContinuousStates(x))?;
-        }
-
-        if is_input_event && let Some(input) = &input {
-            input.set_continuous_inputs(time, false, &fmu)?;
-        }
 
         if relative_eq(time, next_regular_point, relative_tolerance) {
             n_steps = n_steps.saturating_add(1);
@@ -255,130 +246,4 @@ pub fn simulate<S: SolverFactory>(
     call(fmu.terminate())?;
 
     Ok(())
-}
-
-fn create_ode<'a>(
-    settings: &SimulationSettings,
-    input: Option<Arc<StaticInput>>,
-    fmu: &'a FMU2<ME>,
-) -> Result<Ode2<'a>, Error> {
-    let mut known_vrs = vec![];
-    let mut unknown_vrs = vec![];
-
-    let supports_jacobian: bool = settings
-        .model_description
-        .modelExchange
-        .as_ref()
-        .ok_or(Error::InterfaceType)?
-        .providesDirectionalDerivative;
-
-    for unknown in &settings.model_description.derivatives {
-        let unknown_variable = settings
-            .model_description
-            .variable_by_index(unknown.index)?;
-        unknown_vrs.push(unknown_variable.valueReference);
-        let known_index = unknown_variable.variableType.derivative()?;
-        let known_variable = settings.model_description.variable_by_index(known_index)?;
-        known_vrs.push(known_variable.valueReference);
-    }
-
-    let ode = Ode2 {
-        fmu,
-        input,
-        nx: settings.model_description.derivatives.len(),
-        nz: settings.model_description.numberOfEventIndicators as usize,
-        supports_jacobian,
-        known_vrs,
-        unknown_vrs,
-    };
-
-    Ok(ode)
-}
-
-pub struct Ode2<'a> {
-    fmu: &'a FMU2<ME>,
-    input: Option<Arc<StaticInput>>,
-    nx: usize,
-    nz: usize,
-    supports_jacobian: bool,
-    known_vrs: Vec<fmi2ValueReference>,
-    unknown_vrs: Vec<fmi2ValueReference>,
-}
-
-macro_rules! expect_ok {
-    ($result:expr) => {
-        if $result != fmi2Status::Ok {
-            return Err(Error::fmi_call_failed($result));
-        }
-    };
-}
-
-impl<'a> Ode for Ode2<'a> {
-    fn nx(&self) -> usize {
-        self.nx
-    }
-
-    fn nz(&self) -> usize {
-        self.nz
-    }
-
-    fn init(&self, x: &mut [f64], nominals: &mut [f64]) -> Result<(), Error> {
-        expect_ok!(self.fmu.getContinuousStates(x));
-        expect_ok!(self.fmu.getNominalsOfContinuousStates(nominals));
-        Ok(())
-    }
-
-    fn f(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error> {
-        if self.nx > 0 {
-            expect_ok!(self.fmu.setTime(time));
-
-            if let Some(input) = &self.input {
-                input.set_continuous_inputs(time, true, self.fmu)?;
-            }
-
-            expect_ok!(self.fmu.setContinuousStates(x));
-            expect_ok!(self.fmu.getDerivatives(der_x));
-        }
-        Ok(())
-    }
-
-    fn g(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error> {
-        if self.nz > 0 {
-            expect_ok!(self.fmu.setTime(time));
-            expect_ok!(self.fmu.setContinuousStates(x));
-            expect_ok!(self.fmu.getEventIndicators(z));
-        }
-        Ok(())
-    }
-
-    fn supports_jacobian(&self) -> bool {
-        self.supports_jacobian
-    }
-
-    fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), Error> {
-        expect_ok!(self.fmu.setTime(time));
-
-        if let Some(input) = &self.input {
-            input.set_continuous_inputs(time, true, self.fmu)?;
-        }
-
-        expect_ok!(self.fmu.setContinuousStates(x));
-
-        let seed = &[1.0];
-
-        for i in 0..self.nx {
-            let start = i.saturating_mul(self.nx);
-            let end = i.saturating_add(1).saturating_mul(self.nx);
-            let column = J.try_get_mut(start..end)?;
-            let known_vrs = self.known_vrs.try_get(i..=i)?;
-            expect_ok!(self.fmu.getDirectionalDerivative(
-                &self.unknown_vrs,
-                known_vrs,
-                seed,
-                column
-            ));
-        }
-
-        Ok(())
-    }
 }

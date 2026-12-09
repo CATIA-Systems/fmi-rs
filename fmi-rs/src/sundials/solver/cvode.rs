@@ -1,9 +1,5 @@
-use crate::sim::solver::{Dae, Ode, Solver, SolverFactory};
-use crate::sim::{
-    Error, GetContinuousStateDerivativesFn, GetContinuousStatesFn, GetDirectionalDerivativeFn,
-    GetEventIndicatorsFn, GetNominalsOfContinuousStatesFn, SetContinuousInputsFn,
-    SetContinuousStatesFn, SetTimeFn,
-};
+use crate::sim::solver::{Model, Solver, SolverFactory};
+use crate::sim::{Error, SimulationSliceExt};
 use crate::sundials::cvode::CV_BDF;
 use crate::sundials::nvector_serial::{NV_DATA_S, NV_LENGTH_S};
 use crate::sundials::{
@@ -21,6 +17,7 @@ use crate::sundials::{
     sunlinsol_dense::SUNLinSol_Dense,
     sunmatrix_dense::{SM_COLUMN_D, SUNDenseMatrix},
 };
+use std::sync::Arc;
 use std::{ffi::c_void, slice::from_raw_parts_mut};
 
 macro_rules! expect_ok {
@@ -47,7 +44,12 @@ macro_rules! expect_not_null {
     };
 }
 
-pub struct CVodeSolver<O: Ode> {
+/// Sized wrapper for Model
+struct UserData {
+    model: Arc<dyn Model>,
+}
+
+pub struct CVodeSolver {
     sunctx: SUNContext,
     x: N_Vector,
     rtol: f64,
@@ -55,19 +57,18 @@ pub struct CVodeSolver<O: Ode> {
     A: SUNMatrix,
     LS: SUNLinearSolver,
     cvode_mem: *mut c_void,
-    ode: Box<O>,
+    user_data: Box<UserData>,
 }
 
 pub struct CVodeSolverFactory;
 
 impl SolverFactory for CVodeSolverFactory {
-    fn create<'a, T: Ode + 'a, D: Dae + 'a>(
+    fn create(
         &self,
         start_time: f64,
         relative_tolerance: f64,
-        ode: T,
-        _dae: Option<D>,
-    ) -> Result<Box<dyn Solver + 'a>, Error> {
+        model: Arc<dyn Model>,
+    ) -> Result<Box<dyn Solver>, Error> {
         unsafe {
             let mut sunctx = std::ptr::null_mut();
 
@@ -79,16 +80,15 @@ impl SolverFactory for CVodeSolverFactory {
             let cvode_mem = CVodeCreate(CV_BDF, sunctx);
             expect_not_null!(cvode_mem, "Failed to create CVODE memory");
 
-            let ode = Box::new(ode);
+            let nx = model.nx()?;
+            let nz = model.nz()?;
 
-            let nx = ode.nx();
-            let nz = ode.nz();
-
-            // let user_data: *const Functions = &*functions;
-            let user_data: *const T = &*ode;
+            let mut user_data = Box::new(UserData { model });
+            let user_data_ptr = (&mut *user_data as *mut UserData).cast::<c_void>();
+            let model = user_data.model.as_ref();
 
             expect_no_error!(
-                CVodeSetUserData(cvode_mem, user_data as *mut c_void),
+                CVodeSetUserData(cvode_mem, user_data_ptr),
                 "Failed to set user data"
             );
 
@@ -102,7 +102,7 @@ impl SolverFactory for CVodeSolverFactory {
             let abstol_slice = (*abstol).as_mut();
 
             if nx > 0 {
-                ode.init(x_slice, abstol_slice)?;
+                model.init(x_slice, abstol_slice, None)?;
                 for value in abstol_slice.iter_mut() {
                     *value *= relative_tolerance;
                 }
@@ -112,7 +112,7 @@ impl SolverFactory for CVodeSolverFactory {
             }
 
             expect_no_error!(
-                CVodeInit(cvode_mem, f::<T>, start_time, x),
+                CVodeInit(cvode_mem, f, start_time, x),
                 "Failed to initialize CVODE"
             );
 
@@ -132,16 +132,16 @@ impl SolverFactory for CVodeSolverFactory {
                 "Failed to set linear solver"
             );
 
-            if nx > 0 && ode.supports_jacobian() {
+            if nx > 0 && model.supports_jacobian() {
                 expect_no_error!(
-                    CVodeSetJacFn(cvode_mem, jac::<T>),
+                    CVodeSetJacFn(cvode_mem, jac),
                     "Failed to set Jacobian function"
                 );
             }
 
             if nz > 0 {
                 expect_no_error!(
-                    CVodeRootInit(cvode_mem, nz as i32, g::<T>),
+                    CVodeRootInit(cvode_mem, nz as i32, g),
                     "Failed to initialize rootfinding"
                 );
             }
@@ -154,20 +154,21 @@ impl SolverFactory for CVodeSolverFactory {
                 A,
                 LS,
                 cvode_mem,
-                ode,
+                user_data,
             }))
         }
     }
 }
 
-impl<T: Ode> Solver for CVodeSolver<T> {
+impl Solver for CVodeSolver {
     fn reset(&mut self, time: f64) -> Result<(), Error> {
         unsafe {
             let x = (*self.x).as_mut();
             let abstol = (*self.abstol).as_mut();
+            let ode = self.user_data.model.as_ref();
 
-            if self.ode.nx() > 0 {
-                self.ode.init(x, abstol)?;
+            if ode.nx()? > 0 {
+                ode.init(x, abstol, None)?;
                 for v in abstol.iter_mut() {
                     *v *= self.rtol;
                 }
@@ -185,7 +186,7 @@ impl<T: Ode> Solver for CVodeSolver<T> {
         Ok(())
     }
 
-    fn step(&mut self, next_time: f64) -> Result<(f64, &[f64], bool), Error> {
+    fn step(&mut self, next_time: f64) -> Result<(f64, bool), Error> {
         unsafe {
             let mut tret = 0.0;
 
@@ -195,18 +196,16 @@ impl<T: Ode> Solver for CVodeSolver<T> {
                 return Err(Error::Solver(format!("status {flag}")));
             }
 
-            let x: &[f64] = if self.ode.nx() > 0 {
-                (*self.x).as_mut()
-            } else {
-                &[]
-            };
+            let nx = self.user_data.model.nx()?;
+            let x = (*self.x).as_mut().try_get(0..nx)?;
+            self.user_data.model.apply_state(tret, x)?;
 
-            Ok((tret, x, flag == CV_ROOT_RETURN))
+            Ok((tret, flag == CV_ROOT_RETURN))
         }
     }
 }
 
-impl<T: Ode> Drop for CVodeSolver<T> {
+impl Drop for CVodeSolver {
     fn drop(&mut self) {
         unsafe {
             N_VDestroy(self.x);
@@ -220,52 +219,62 @@ impl<T: Ode> Drop for CVodeSolver<T> {
 }
 
 // Right-hand-side function
-extern "C" fn f<T: Ode>(
+extern "C" fn f(t: sunrealtype, y: N_Vector, ydot: N_Vector, user_data: *mut c_void) -> i32 {
+    if user_data.is_null() {
+        return -1;
+    }
+
+    let result = (|| -> Result<(), Error> {
+        unsafe {
+            let ode_user_data = &*user_data.cast::<UserData>();
+            let ode = ode_user_data.model.as_ref();
+            let der_x = (*ydot).as_mut();
+
+            if ode.nx()? > 0 {
+                ode.rhs(t, (*y).as_mut(), der_x)?;
+            } else {
+                der_x.fill(0.0); // Dummy derivative for discrete systems
+            }
+            Ok(())
+        }
+    })();
+
+    result.map_or(-1, |_| 0)
+}
+
+// Root function
+extern "C" fn g(
     t: sunrealtype,
     y: N_Vector,
-    ydot: N_Vector,
+    gout: *mut sunrealtype,
     user_data: *mut c_void,
 ) -> i32 {
     if user_data.is_null() {
         return -1;
     }
 
-    unsafe {
-        let ode: &mut T = &mut *(user_data as *mut T);
-        let der_x = (*ydot).as_mut();
+    let result = (|| -> Result<(), Error> {
+        unsafe {
+            let ode_user_data = &*user_data.cast::<UserData>();
+            let ode = ode_user_data.model.as_ref();
 
-        if ode.nx() > 0 {
-            ode.f(t, (*y).as_mut(), der_x).map_or(-1, |_| 0)
-        } else {
-            der_x.fill(0.0); // Dummy derivative for discrete systems
-            0
+            let y_slice = if ode.nx()? > 0 {
+                (*y).as_mut()
+            } else {
+                &mut [] // Skip dummy state
+            };
+
+            let gout_slice = from_raw_parts_mut(gout, ode.nz()?);
+
+            ode.root(t, y_slice, gout_slice)
         }
-    }
-}
+    })();
 
-// Root function
-extern "C" fn g<T: Ode>(
-    t: sunrealtype,
-    y: N_Vector,
-    gout: *mut sunrealtype,
-    user_data: *mut c_void,
-) -> i32 {
-    unsafe {
-        if user_data.is_null() {
-            return -1;
-        }
-
-        let ode: &mut T = &mut *(user_data as *mut T);
-
-        let y_slice = (*y).as_mut();
-        let gout_slice = from_raw_parts_mut(gout, ode.nz());
-
-        ode.g(t, y_slice, gout_slice).map_or(-1, |_| 0)
-    }
+    result.map_or(-1, |_| 0)
 }
 
 // Jacobian function
-extern "C" fn jac<T: Ode>(
+extern "C" fn jac(
     t: sunrealtype,
     y: N_Vector,
     _fy: N_Vector,
@@ -280,7 +289,8 @@ extern "C" fn jac<T: Ode>(
     }
 
     unsafe {
-        let ode: &mut T = &mut *(user_data as *mut T);
+        let ode_user_data = &*user_data.cast::<UserData>();
+        let ode = ode_user_data.model.as_ref();
         let y = (*y).as_mut();
         let J = (*Jac).as_mut();
         ode.jacobian(t, y, J).map_or(-1, |_| 0)
