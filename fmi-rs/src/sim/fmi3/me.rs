@@ -8,7 +8,7 @@ use crate::fmi3::native::{NativeLibrary, PLATFORM_TUPLE};
 use crate::model_description::ModelDescriptionError;
 use crate::platform_binary_path;
 use crate::sim::fmi3::{SimulationSettings, call, set_start_values};
-use crate::sim::solver::{ModelEquation, SolverFactory};
+use crate::sim::solver::{Model, SolverFactory};
 use crate::sim::{
     Error, SimulationSliceExt, next_communication_point, next_regular_point, validate_length,
 };
@@ -133,9 +133,10 @@ pub fn simulate<S: SolverFactory>(
 
     call(fmu.enterContinuousTimeMode())?;
 
-    let ode = Arc::new(create_ode(settings, input.clone(), fmu.clone())?);
+    #[allow(clippy::arc_with_non_send_sync)]
+    let model = Arc::new(create_model(settings, input.clone(), fmu.clone())?);
 
-    let mut solver = solver_factory.create(time, settings.tolerance, ode.clone())?;
+    let mut solver = solver_factory.create(time, settings.tolerance, model.clone())?;
 
     let mut n_steps = 0;
 
@@ -174,14 +175,14 @@ pub fn simulate<S: SolverFactory>(
 
         call(fmu.setTime(time))?;
 
-        if !knowns.is_empty() { 
-            let continuous_states = knowns.try_get(0..ode.nx()?)?;
+        if !knowns.is_empty() {
+            let continuous_states = knowns.try_get(0..model.nx()?)?;
             call(fmu.setContinuousStates(continuous_states))?;
-            
-            if ode.dae_enabled() {
-                let algebraic_variable_vrs = ode.algebraic_variable_vrs();
+
+            if model.dae_enabled() {
+                let algebraic_variable_vrs = model.algebraic_variable_vrs();
                 if !algebraic_variable_vrs.is_empty() {
-                    let algebraic_variables = knowns.try_get(ode.nx()?..)?;
+                    let algebraic_variables = knowns.try_get(model.nx()?..)?;
                     call(fmu.setFloat64(algebraic_variable_vrs, algebraic_variables))?;
                 }
             }
@@ -274,7 +275,7 @@ struct OdeConfig {
     unknown_vrs: Vec<fmi3ValueReference>,
 }
 
-pub struct ModelEquations3 {
+pub struct Model3 {
     fmu: Arc<FMU3>,
     input: Option<Arc<StaticInput>>,
     supports_jacobian: bool,
@@ -283,9 +284,11 @@ pub struct ModelEquations3 {
     dae: Option<DaeConfig>,
 }
 
-impl ModelEquations3 {
+impl Model3 {
     pub fn known_vrs(&self) -> &[fmi3ValueReference] {
-        if self.dae_enabled.load(Ordering::Acquire) && let Some(dae) = &self.dae {
+        if self.dae_enabled.load(Ordering::Acquire)
+            && let Some(dae) = &self.dae
+        {
             &dae.known_vrs
         } else {
             &self.ode.known_vrs
@@ -293,7 +296,9 @@ impl ModelEquations3 {
     }
 
     pub fn unknown_vrs(&self) -> &[fmi3ValueReference] {
-        if self.dae_enabled.load(Ordering::Acquire) && let Some(dae) = &self.dae {
+        if self.dae_enabled.load(Ordering::Acquire)
+            && let Some(dae) = &self.dae
+        {
             &dae.unknown_vrs
         } else {
             &self.ode.unknown_vrs
@@ -311,10 +316,10 @@ impl ModelEquations3 {
     }
 
     pub fn algebraic_variable_vrs(&self) -> &[u32] {
-        if self.dae_enabled.load(Ordering::Acquire) && let Some(dae) = &self.dae {
-            &dae.known_vrs
-                .try_get(dae.nx..)
-                .unwrap_or_default()
+        if self.dae_enabled.load(Ordering::Acquire)
+            && let Some(dae) = &self.dae
+        {
+            dae.known_vrs.try_get(dae.nx..).unwrap_or_default()
         } else {
             &[]
         }
@@ -329,8 +334,8 @@ macro_rules! expect_ok {
     };
 }
 
-impl ModelEquation for ModelEquations3 {
-    fn nx(&self) -> Result<usize, Error>  {
+impl Model for Model3 {
+    fn nx(&self) -> Result<usize, Error> {
         Ok(if self.is_dae() {
             self.dae_config()?.nx
         } else {
@@ -341,7 +346,7 @@ impl ModelEquation for ModelEquations3 {
     fn na(&self) -> Result<usize, Error> {
         Ok(self.dae_config()?.algebraic_variable_nominals.len())
     }
-    
+
     fn neq(&self) -> Result<usize, Error> {
         let mut neq = self.nx()?;
         if self.is_dae() {
@@ -350,7 +355,7 @@ impl ModelEquation for ModelEquations3 {
         Ok(neq)
     }
 
-    fn nz(&self) -> Result<usize, Error>  {
+    fn nz(&self) -> Result<usize, Error> {
         Ok(if self.is_dae() {
             self.dae_config()?.nz
         } else {
@@ -358,15 +363,20 @@ impl ModelEquation for ModelEquations3 {
         })
     }
 
-    fn init(&self, knowns: &mut [f64], nominals: &mut [f64], unknowns: Option<&mut [f64]>) -> Result<(), Error> {
+    fn init(
+        &self,
+        knowns: &mut [f64],
+        nominals: &mut [f64],
+        unknowns: Option<&mut [f64]>,
+    ) -> Result<(), Error> {
         let nx = self.nx()?;
         let neq = self.neq()?;
-        
+
         validate_length("knowns", knowns.len(), neq)?;
         validate_length("nominals", nominals.len(), neq)?;
-        
+
         expect_ok!(self.fmu.getFloat64(self.known_vrs(), knowns));
-        
+
         if let Some(unknowns) = unknowns {
             validate_length("unknowns", unknowns.len(), neq)?;
             expect_ok!(self.fmu.getFloat64(self.unknown_vrs(), unknowns));
@@ -385,13 +395,15 @@ impl ModelEquation for ModelEquations3 {
                 nominals.set(nx.saturating_add(i), *v)?;
             }
         }
-        
+
         Ok(())
     }
 
     fn rhs(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error> {
         if self.is_dae() {
-            return Err(Error::Solver("f() may only be called in ODE mode".to_owned()));
+            return Err(Error::Solver(
+                "f() may only be called in ODE mode".to_owned(),
+            ));
         }
 
         validate_length("x", x.len(), self.ode.nx)?;
@@ -452,12 +464,11 @@ impl ModelEquation for ModelEquations3 {
         for i in 0..neq {
             let mut seed = vec![0.0; neq];
             seed.set(i, 1.0)?;
-            let column = J.try_get_mut(
-                i.saturating_mul(neq)..i.saturating_add(1).saturating_mul(neq)
-            )?;
+            let column =
+                J.try_get_mut(i.saturating_mul(neq)..i.saturating_add(1).saturating_mul(neq))?;
             expect_ok!(self.fmu.getDirectionalDerivative(
-                &self.unknown_vrs(),
-                &self.known_vrs(),
+                self.unknown_vrs(),
+                self.known_vrs(),
                 &seed,
                 column
             ));
@@ -470,18 +481,6 @@ impl ModelEquation for ModelEquations3 {
         self.dae.is_some()
     }
 
-    // fn into_dae(self: Arc<Self>) -> Result<Arc<dyn Dae>, Error> {
-    //     let dae = self.dae_config()?;
-    //     let fmu: &_ = &self.fmu;
-    //     call(fmu.enterEventMode())?;
-    //     call(fmu.enterConfigurationMode())?;
-    //     call(fmu.setBoolean(&[dae.enable_dae_vr], &[true]))?;
-    //     call(fmu.exitConfigurationMode())?;
-    //     call(fmu.enterContinuousTimeMode())?;
-    //     self.is_dae.store(true, Ordering::Release);
-    //     Ok(self)
-    // }
-    
     fn enable_dae(&self, enable: bool) -> Result<(), Error> {
         let dae = self.dae_config()?;
         let fmu: &_ = &self.fmu;
@@ -493,11 +492,11 @@ impl ModelEquation for ModelEquations3 {
         self.dae_enabled.store(enable, Ordering::Release);
         Ok(())
     }
-    
+
     fn dae_enabled(&self) -> bool {
         self.dae_enabled.load(Ordering::Acquire)
     }
-    
+
     fn residuals(
         &self,
         time: f64,
@@ -525,11 +524,11 @@ impl ModelEquation for ModelEquations3 {
     }
 }
 
-fn create_ode(
+fn create_model(
     settings: &SimulationSettings,
     input: Option<Arc<StaticInput>>,
     fmu: Arc<FMU3>,
-) -> Result<ModelEquations3, Error> {
+) -> Result<Model3, Error> {
     let mut nx = 0;
     let mut nz = 0;
 
@@ -564,7 +563,7 @@ fn create_ode(
         nx,
         nz,
         known_vrs,
-        unknown_vrs,    
+        unknown_vrs,
     };
 
     let dae = if settings.enable_dae {
@@ -573,7 +572,7 @@ fn create_ode(
         None
     };
 
-    let ode = ModelEquations3 {
+    let ode = Model3 {
         fmu,
         input,
         supports_jacobian,
@@ -593,122 +592,6 @@ struct DaeConfig {
     unknown_vrs: Vec<fmi3ValueReference>,
     algebraic_variable_nominals: Vec<fmi3Float64>,
 }
-
-// impl Dae for Ode3 {
-//     fn neq(&self) -> usize {
-//         self.dae.as_ref().map_or(0, |d| d.known_vrs.len())
-//     }
-
-//     fn nx(&self) -> usize {
-//         self.dae.as_ref().map_or(0, |d| d.nx)
-//     }
-
-//     fn nz(&self) -> usize {
-//         self.dae.as_ref().map_or(0, |d| d.nz)
-//     }
-
-//     fn init(
-//         &self,
-//         knowns: &mut [f64],
-//         nominals: &mut [f64],
-//         unknowns: &mut [f64],
-//     ) -> Result<(), Error> {
-//         let dae = self.dae_config()?;
-
-//         expect_ok!(self.fmu.getFloat64(&dae.known_vrs, knowns));
-//         expect_ok!(self.fmu.getFloat64(&dae.unknown_vrs, unknowns));
-
-//         let continuous_state_nominals = nominals.try_get_mut(0..dae.nx)?;
-
-//         expect_ok!(
-//             self.fmu
-//                 .getNominalsOfContinuousStates(continuous_state_nominals)
-//         );
-
-//         for (i, v) in dae.algebraic_variable_nominals.iter().enumerate() {
-//             nominals.set(dae.nx.saturating_add(i), *v)?;
-//         }
-
-//         Ok(())
-//     }
-
-//     fn residuals(
-//         &self,
-//         time: f64,
-//         knowns: &[f64],
-//         unknowns: &[f64],
-//         residuals: &mut [f64],
-//     ) -> Result<(), Error> {
-//         let dae = self.dae_config()?;
-
-//         expect_ok!(self.fmu.setTime(time));
-
-//         if let Some(input) = &self.input {
-//             input.set_continuous_inputs(time, true, &self.fmu)?;
-//         }
-
-//         expect_ok!(self.fmu.setFloat64(&dae.known_vrs, knowns));
-
-//         expect_ok!(self.fmu.getFloat64(&dae.unknown_vrs, residuals));
-
-//         for (residual, unknown) in residuals.iter_mut().zip(unknowns).take(dae.nx) {
-//             *residual -= *unknown;
-//         }
-
-//         Ok(())
-//     }
-
-//     fn root(&self, time: f64, knowns: &[f64], z: &mut [f64]) -> Result<(), Error> {
-//         let dae = self.dae_config()?;
-
-//         expect_ok!(self.fmu.setTime(time));
-
-//         if let Some(input) = &self.input {
-//             input.set_continuous_inputs(time, true, &self.fmu)?;
-//         }
-
-//         expect_ok!(self.fmu.setFloat64(&dae.known_vrs, knowns));
-//         expect_ok!(self.fmu.getEventIndicators(z));
-
-//         Ok(())
-//     }
-
-//     fn jacobian(&self, time: f64, knowns: &[f64], alpha: f64, J: &mut [f64]) -> Result<(), Error> {
-//         let dae = self.dae_config()?;
-
-//         expect_ok!(self.fmu.setTime(time));
-
-//         if let Some(input) = &self.input {
-//             input.set_continuous_inputs(time, true, &self.fmu)?;
-//         }
-
-//         expect_ok!(self.fmu.setFloat64(&dae.known_vrs, knowns));
-
-//         let n = dae.known_vrs.len();
-
-//         for i in 0..n {
-//             let mut seed = vec![0.0; n];
-//             seed.set(i, 1.0)?;
-
-//             let column =
-//                 J.try_get_mut(i.saturating_mul(n)..i.saturating_add(1).saturating_mul(n))?;
-
-//             expect_ok!(self.fmu.getDirectionalDerivative(
-//                 &dae.unknown_vrs,
-//                 &dae.known_vrs,
-//                 &seed,
-//                 column
-//             ));
-
-//             if i < dae.nx {
-//                 let slot = column.try_get_mut(i)?;
-//                 *slot -= alpha;
-//             }
-//         }
-
-//         Ok(())
-//     }
-// }
 
 fn create_dae(settings: &SimulationSettings) -> Result<DaeConfig, Error> {
     let dae_manifest_path = settings
@@ -771,11 +654,13 @@ fn create_dae(settings: &SimulationSettings) -> Result<DaeConfig, Error> {
         .chain(residual_vrs)
         .collect();
 
+    let nx = continuous_state_vrs.len();
+    let nz = dae_manifest.modelStructure.eventIndicators.len();
     let enable_dae_vr = dae_manifest.enableDaeParameter.valueReference;
 
     Ok(DaeConfig {
-        nx: 2,
-        nz: 2,
+        nx,
+        nz,
         enable_dae_vr,
         known_vrs,
         unknown_vrs,

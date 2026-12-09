@@ -1,4 +1,4 @@
-use crate::sim::solver::{ModelEquation, Solver, SolverFactory};
+use crate::sim::solver::{Model, Solver, SolverFactory};
 use crate::sim::{
     Error, GetContinuousStateDerivativesFn, GetContinuousStatesFn, GetDirectionalDerivativeFn,
     GetEventIndicatorsFn, GetNominalsOfContinuousStatesFn, SetContinuousInputsFn,
@@ -48,9 +48,9 @@ macro_rules! expect_not_null {
     };
 }
 
-/// Sized wrapper for ode
-struct OdeUserData {
-    ode: Arc<dyn ModelEquation>,
+/// Sized wrapper for Model
+struct UserData {
+    model: Arc<dyn Model>,
 }
 
 pub struct CVodeSolver {
@@ -61,7 +61,7 @@ pub struct CVodeSolver {
     A: SUNMatrix,
     LS: SUNLinearSolver,
     cvode_mem: *mut c_void,
-    ode_user_data: Box<OdeUserData>,
+    ode_user_data: Box<UserData>,
 }
 
 pub struct CVodeSolverFactory;
@@ -71,7 +71,7 @@ impl SolverFactory for CVodeSolverFactory {
         &self,
         start_time: f64,
         relative_tolerance: f64,
-        ode: Arc<dyn ModelEquation>,
+        ode: Arc<dyn Model>,
     ) -> Result<Box<dyn Solver>, Error> {
         unsafe {
             let mut sunctx = std::ptr::null_mut();
@@ -89,9 +89,9 @@ impl SolverFactory for CVodeSolverFactory {
             let nx = ode.nx()?;
             let nz = ode.nz()?;
 
-            let mut ode_user_data = Box::new(OdeUserData { ode });
-            let user_data_ptr = (&mut *ode_user_data as *mut OdeUserData).cast::<c_void>();
-            let ode = ode_user_data.ode.as_ref();
+            let mut ode_user_data = Box::new(UserData { model: ode });
+            let user_data_ptr = (&mut *ode_user_data as *mut UserData).cast::<c_void>();
+            let ode = ode_user_data.model.as_ref();
 
             expect_no_error!(
                 CVodeSetUserData(cvode_mem, user_data_ptr),
@@ -171,7 +171,7 @@ impl Solver for CVodeSolver {
         unsafe {
             let x = (*self.x).as_mut();
             let abstol = (*self.abstol).as_mut();
-            let ode = self.ode_user_data.ode.as_ref();
+            let ode = self.ode_user_data.model.as_ref();
 
             if ode.nx()? > 0 {
                 ode.init(x, abstol, None)?;
@@ -202,7 +202,7 @@ impl Solver for CVodeSolver {
                 return Err(Error::Solver(format!("status {flag}")));
             }
 
-            let x: &[f64] = if self.ode_user_data.ode.nx()? > 0 {
+            let x: &[f64] = if self.ode_user_data.model.nx()? > 0 {
                 (*self.x).as_mut()
             } else {
                 &[]
@@ -234,8 +234,8 @@ extern "C" fn f(t: sunrealtype, y: N_Vector, ydot: N_Vector, user_data: *mut c_v
 
     let result = (|| -> Result<(), Error> {
         unsafe {
-            let ode_user_data = &*user_data.cast::<OdeUserData>();
-            let ode = ode_user_data.ode.as_ref();
+            let ode_user_data = &*user_data.cast::<UserData>();
+            let ode = ode_user_data.model.as_ref();
             let der_x = (*ydot).as_mut();
 
             if ode.nx()? > 0 {
@@ -261,10 +261,10 @@ extern "C" fn g(
         return -1;
     }
 
-    let result = (|| -> Result<(), Error> { 
+    let result = (|| -> Result<(), Error> {
         unsafe {
-            let ode_user_data = &*user_data.cast::<OdeUserData>();
-            let ode = ode_user_data.ode.as_ref();
+            let ode_user_data = &*user_data.cast::<UserData>();
+            let ode = ode_user_data.model.as_ref();
 
             let y_slice = if ode.nx()? > 0 {
                 (*y).as_mut()
@@ -297,8 +297,8 @@ extern "C" fn jac(
     }
 
     unsafe {
-        let ode_user_data = &*user_data.cast::<OdeUserData>();
-        let ode = ode_user_data.ode.as_ref();
+        let ode_user_data = &*user_data.cast::<UserData>();
+        let ode = ode_user_data.model.as_ref();
         let y = (*y).as_mut();
         let J = (*Jac).as_mut();
         ode.jacobian(t, y, J).map_or(-1, |_| 0)

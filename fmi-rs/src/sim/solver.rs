@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use crate::{Error, sim::relative_eq};
 
-/// Presents the model as a hybrid ODE or optionaly DAE to the solver.
-pub trait ModelEquation {
+/// Presents the model as a hybrid ODE or optionally DAE to the solver.
+pub trait Model {
     /// Number of continuous states
     fn nx(&self) -> Result<usize, Error>;
 
@@ -15,13 +15,18 @@ pub trait ModelEquation {
 
     /// Number of event indicators
     fn nz(&self) -> Result<usize, Error>;
-    
+
     /// Initializes the state, nominal values, and optional algebraic unknowns.
-    fn init(&self, knowns: &mut [f64], nominals: &mut [f64], unknowns: Option<&mut [f64]>) -> Result<(), Error>;
-    
+    fn init(
+        &self,
+        knowns: &mut [f64],
+        nominals: &mut [f64],
+        unknowns: Option<&mut [f64]>,
+    ) -> Result<(), Error>;
+
     /// Evaluates the time derivatives of the continuous states.
     fn rhs(&self, time: f64, x: &[f64], der_x: &mut [f64]) -> Result<(), Error>;
-    
+
     /// Evaluates event indicators for the current time and continuous states.
     fn root(&self, time: f64, x: &[f64], z: &mut [f64]) -> Result<(), Error>;
 
@@ -33,43 +38,22 @@ pub trait ModelEquation {
         unknowns: &[f64],
         residuals: &mut [f64],
     ) -> Result<(), Error>;
-    
+
     /// Returns whether the model provides a Jacobian.
     fn supports_jacobian(&self) -> bool;
-    
+
     /// Evaluates the Jacobian at the given time and continuous states.
     fn jacobian(&self, time: f64, x: &[f64], J: &mut [f64]) -> Result<(), Error>;
-    
+
     /// Returns whether the model supports DAE mode.
     fn supports_dae(&self) -> bool;
-    
+
     /// Enables or disables DAE mode for the model.
     fn enable_dae(&self, enable: bool) -> Result<(), Error>;
 
     /// Returns whether DAE mode is currently enabled.
     fn dae_enabled(&self) -> bool;
 }
-
-// pub trait Dae {
-//     fn neq(&self) -> usize;
-//     fn nx(&self) -> usize;
-//     fn nz(&self) -> usize;
-//     fn init(
-//         &self,
-//         knowns: &mut [f64],
-//         nominals: &mut [f64],
-//         unknowns: &mut [f64],
-//     ) -> Result<(), Error>;
-//     fn residuals(
-//         &self,
-//         time: f64,
-//         knowns: &[f64],
-//         unknowns: &[f64],
-//         residuals: &mut [f64],
-//     ) -> Result<(), Error>;
-//     fn root(&self, time: f64, knowns: &[f64], z: &mut [f64]) -> Result<(), Error>;
-//     fn jacobian(&self, time: f64, knowns: &[f64], alpha: f64, J: &mut [f64]) -> Result<(), Error>;
-// }
 
 pub trait Solver {
     fn reset(&mut self, time: f64) -> Result<(), Error>;
@@ -81,7 +65,7 @@ pub trait SolverFactory {
         &self,
         start_time: f64,
         relative_tolerance: f64,
-        ode: Arc<dyn ModelEquation>,
+        model: Arc<dyn Model>,
     ) -> Result<Box<dyn Solver>, Error>;
 }
 
@@ -95,7 +79,7 @@ pub struct ForwardEuler {
     der_x: Vec<f64>,
     z: Vec<f64>,
     pre_z: Vec<f64>,
-    ode: Arc<dyn ModelEquation>,
+    model: Arc<dyn Model>,
 }
 
 pub struct ForwardEulerFactory {
@@ -107,10 +91,10 @@ impl SolverFactory for ForwardEulerFactory {
         &self,
         start_time: f64,
         relative_tolerance: f64,
-        ode: Arc<dyn ModelEquation>,
+        model: Arc<dyn Model>,
     ) -> Result<Box<dyn Solver>, Error> {
-        let nx = ode.nx()?;
-        let nz = ode.nz()?;
+        let nx = model.nx()?;
+        let nz = model.nz()?;
 
         let mut x: Vec<f64> = vec![0.0; nx];
         let mut nominals: Vec<f64> = vec![0.0; nx];
@@ -118,8 +102,8 @@ impl SolverFactory for ForwardEulerFactory {
         let z = vec![0.0; nz];
         let mut pre_z = vec![0.0; nz];
 
-        ode.init(x.as_mut_slice(), nominals.as_mut_slice(), None)?;
-        ode.root(start_time, x.as_slice(), pre_z.as_mut_slice())?;
+        model.init(x.as_mut_slice(), nominals.as_mut_slice(), None)?;
+        model.root(start_time, x.as_slice(), pre_z.as_mut_slice())?;
 
         Ok(Box::new(ForwardEuler {
             start_time,
@@ -131,7 +115,7 @@ impl SolverFactory for ForwardEulerFactory {
             der_x,
             z,
             pre_z,
-            ode,
+            model,
         }))
     }
 }
@@ -140,7 +124,7 @@ impl ForwardEuler {
     fn do_fixed_step(&mut self) -> Result<(f64, bool), Error> {
         let time = self.start_time + self.n_steps as f64 * self.fixed_step_size;
 
-        self.ode.rhs(time, &self.x, &mut self.der_x)?;
+        self.model.rhs(time, &self.x, &mut self.der_x)?;
 
         for (x, der_x) in self.x.iter_mut().zip(self.der_x.iter()) {
             *x += *der_x * self.fixed_step_size;
@@ -150,7 +134,7 @@ impl ForwardEuler {
 
         let time = self.start_time + self.n_steps as f64 * self.fixed_step_size;
 
-        self.ode.root(time, &self.x, &mut self.z)?;
+        self.model.root(time, &self.x, &mut self.z)?;
 
         let mut state_event = false;
 
@@ -169,7 +153,7 @@ impl Solver for ForwardEuler {
     fn reset(&mut self, time: f64) -> Result<(), Error> {
         self.start_time = time;
         self.n_steps = 0;
-        self.ode.init(&mut self.x, &mut self.nominals, None)?;
+        self.model.init(&mut self.x, &mut self.nominals, None)?;
         self.der_x.fill(0.0);
         self.z.fill(0.0);
         Ok(())

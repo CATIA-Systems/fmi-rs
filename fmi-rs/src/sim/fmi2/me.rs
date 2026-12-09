@@ -13,7 +13,7 @@ use crate::{
             recorder::Recorder, set_start_values, write_final_fmu_state,
         },
         next_communication_point, next_regular_point, relative_eq, relative_ge, relative_le,
-        solver::{ModelEquation, SolverFactory},
+        solver::{Model, SolverFactory},
         validate_length, validate_simulation_steps,
     },
 };
@@ -127,6 +127,7 @@ pub fn simulate<S: SolverFactory>(
 
     let ode = create_ode(settings, input.clone(), fmu.clone())?;
 
+    #[allow(clippy::arc_with_non_send_sync)]
     let mut solver = solver_factory.create(time, settings.tolerance, Arc::new(ode))?;
 
     let mut n_steps = 0;
@@ -261,7 +262,7 @@ fn create_ode(
     settings: &SimulationSettings,
     input: Option<Arc<StaticInput>>,
     fmu: Arc<FMU2<ME>>,
-) -> Result<Ode2, Error> {
+) -> Result<Model2, Error> {
     let mut known_vrs = vec![];
     let mut unknown_vrs = vec![];
 
@@ -282,7 +283,7 @@ fn create_ode(
         known_vrs.push(known_variable.valueReference);
     }
 
-    let ode = Ode2 {
+    let ode = Model2 {
         fmu,
         input,
         nx: settings.model_description.derivatives.len(),
@@ -295,7 +296,7 @@ fn create_ode(
     Ok(ode)
 }
 
-pub struct Ode2 {
+pub struct Model2 {
     fmu: Arc<FMU2<ME>>,
     input: Option<Arc<StaticInput>>,
     nx: usize,
@@ -313,15 +314,15 @@ macro_rules! expect_ok {
     };
 }
 
-impl ModelEquation for Ode2 {
+impl Model for Model2 {
     fn nx(&self) -> Result<usize, Error> {
         Ok(self.nx)
     }
-    
+
     fn na(&self) -> Result<usize, Error> {
         Err(Error::Solver("FMI 2.0 does not support DAE".to_owned()))
     }
-    
+
     fn neq(&self) -> Result<usize, Error> {
         self.nx()
     }
@@ -330,7 +331,12 @@ impl ModelEquation for Ode2 {
         Ok(self.nz)
     }
 
-    fn init(&self, x: &mut [f64], nominals: &mut [f64], _unknowns: Option<&mut [f64]>) -> Result<(), Error> {
+    fn init(
+        &self,
+        x: &mut [f64],
+        nominals: &mut [f64],
+        _unknowns: Option<&mut [f64]>,
+    ) -> Result<(), Error> {
         validate_length("x", x.len(), self.nx)?;
         validate_length("nominals", nominals.len(), self.nx)?;
 
@@ -417,11 +423,11 @@ impl ModelEquation for Ode2 {
     fn enable_dae(&self, _use_dae: bool) -> Result<(), Error> {
         Err(Error::Solver("FMI 2.0 does not support DAE".to_owned()))
     }
-    
+
     fn dae_enabled(&self) -> bool {
         false
     }
-    
+
     fn residuals(
         &self,
         _time: f64,

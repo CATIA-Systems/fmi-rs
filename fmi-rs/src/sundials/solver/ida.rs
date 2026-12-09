@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::Error;
 use crate::fmi3::types::{fmi3Status, fmi3ValueReference};
 use crate::sim::SimulationSliceExt;
-use crate::sim::solver::{ModelEquation, Solver, SolverFactory};
+use crate::sim::solver::{Model, Solver, SolverFactory};
 use crate::sundials::ida::{
     IDA_NORMAL, IDA_ROOT_RETURN, IDA_SUCCESS, IDA_TSTOP_RETURN, IDACreate, IDAFree, IDAInit,
     IDAReInit, IDARootInit, IDASVtolerances, IDASetUserData, IDASolve,
@@ -22,9 +22,9 @@ use crate::sundials::sunlinsol_dense::SUNLinSol_Dense;
 use crate::sundials::sunmatrix_dense::SUNDenseMatrix;
 use crate::{fmi3::FMU3, sim::fmi3::input::StaticInput};
 
-/// Sized wrapper for dae
-struct DaeUserData {
-    dae: Arc<dyn ModelEquation>,
+/// Sized wrapper for Model
+struct UserData {
+    model: Arc<dyn Model>,
 }
 
 pub struct Ida {
@@ -36,7 +36,7 @@ pub struct Ida {
     A: SUNMatrix,
     LS: SUNLinearSolver,
     ida_mem: *mut c_void,
-    dae_user_data: Box<DaeUserData>,
+    dae_user_data: Box<UserData>,
 }
 
 macro_rules! expect_no_error {
@@ -76,8 +76,8 @@ extern "C" fn res(
 
     let result = (|| -> Result<(), Error> {
         unsafe {
-            let user_data = &*user_data.cast::<DaeUserData>();
-            let model = user_data.dae.as_ref();
+            let user_data = &*user_data.cast::<UserData>();
+            let model = user_data.model.as_ref();
 
             let knowns = (*yy).as_mut();
             let unknowns = (*yp).as_mut();
@@ -91,7 +91,7 @@ extern "C" fn res(
                     *residual -= *unknown;
                 }
             }
-            
+
             Ok(())
         }
     })();
@@ -112,8 +112,8 @@ extern "C" fn g(
 
     let result = (|| -> Result<(), Error> {
         unsafe {
-            let dae_user_data =  &*user_data.cast::<DaeUserData>();
-            let dae = dae_user_data.dae.as_ref();
+            let dae_user_data = &*user_data.cast::<UserData>();
+            let dae = dae_user_data.model.as_ref();
             let knowns = (*yy).as_mut();
             let nz = dae.nz()?;
             let gout_slice = from_raw_parts_mut(gout, nz);
@@ -142,11 +142,11 @@ extern "C" fn jac(
 
     let result = (|| -> Result<(), Error> {
         unsafe {
-            let dae_user_data = &*user_data.cast::<DaeUserData>();
-            let dae = dae_user_data.dae.as_ref();
+            let dae_user_data = &*user_data.cast::<UserData>();
+            let dae = dae_user_data.model.as_ref();
             let y = (*yy).as_mut();
             let J = (*JJ).as_mut();
-            
+
             dae.jacobian(tt, y, J)?;
 
             let neq = dae.neq()?;
@@ -197,7 +197,7 @@ impl Solver for Ida {
             let absolut_tolerances = (*self.avtol).as_mut();
             let unknowns = (*self.yp).as_mut();
 
-            let dae = self.dae_user_data.dae.as_ref();
+            let dae = self.dae_user_data.model.as_ref();
             dae.init(knowns, absolut_tolerances, Some(unknowns))?;
 
             for absolut_tolerance in absolut_tolerances.iter_mut() {
@@ -237,15 +237,15 @@ impl SolverFactory for IdaSolverFactory {
         &self,
         start_time: f64,
         rtol: f64,
-        model: Arc<dyn ModelEquation>,
+        model: Arc<dyn Model>,
     ) -> Result<Box<dyn Solver>, Error> {
         if model.supports_dae() {
             model.enable_dae(true)?;
         }
 
-        let mut dae_user_data = Box::new(DaeUserData { dae: model });
-        let user_data_ptr: *mut c_void = (&mut *dae_user_data as *mut DaeUserData).cast::<c_void>();
-        let model = dae_user_data.dae.as_ref();
+        let mut user_data = Box::new(UserData { model });
+        let user_data_ptr: *mut c_void = (&mut *user_data as *mut UserData).cast::<c_void>();
+        let model = user_data.model.as_ref();
 
         let neq = model.neq()? as i64;
 
@@ -326,7 +326,7 @@ impl SolverFactory for IdaSolverFactory {
                 A,
                 LS,
                 ida_mem,
-                dae_user_data,
+                dae_user_data: user_data,
             };
 
             Ok(Box::new(ida))
