@@ -5,9 +5,7 @@ use crate::dae::DaeManifest;
 use crate::model_description::ModelDescriptionError;
 use crate::sim::fmi3::{SimulationSettings, call};
 use crate::sim::solver::Model;
-use crate::sim::{
-    Error, SimulationSliceExt, validate_length,
-};
+use crate::sim::{Error, SimulationSliceExt, validate_length};
 use crate::{
     fmi3::{FMU3, types::*},
     sim::fmi3::input::StaticInput,

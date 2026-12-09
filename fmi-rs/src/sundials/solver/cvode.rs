@@ -1,9 +1,5 @@
+use crate::sim::Error;
 use crate::sim::solver::{Model, Solver, SolverFactory};
-use crate::sim::{
-    Error, GetContinuousStateDerivativesFn, GetContinuousStatesFn, GetDirectionalDerivativeFn,
-    GetEventIndicatorsFn, GetNominalsOfContinuousStatesFn, SetContinuousInputsFn,
-    SetContinuousStatesFn, SetTimeFn,
-};
 use crate::sundials::cvode::CV_BDF;
 use crate::sundials::nvector_serial::{NV_DATA_S, NV_LENGTH_S};
 use crate::sundials::{

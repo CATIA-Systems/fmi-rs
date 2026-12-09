@@ -7,9 +7,7 @@ use crate::platform_binary_path;
 use crate::sim::fmi3::model::create_model;
 use crate::sim::fmi3::{SimulationSettings, call, set_start_values};
 use crate::sim::solver::{Model, SolverFactory};
-use crate::sim::{
-    Error, SimulationSliceExt, next_communication_point, next_regular_point,
-};
+use crate::sim::{Error, SimulationSliceExt, next_communication_point, next_regular_point};
 use crate::{
     fmi3::FMU3,
     sim::{

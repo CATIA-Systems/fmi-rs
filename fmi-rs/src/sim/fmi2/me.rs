@@ -5,10 +5,16 @@ use crate::{
         FMU2, ME,
         log::DefaultLogger,
         types::{fmi2False, fmi2Real},
-    }, sim::{
-        Error, fmi2::{
-            SimulationSettings, call, input::StaticInput, model::create_model, read_initial_fmu_state, recorder::Recorder, set_start_values, write_final_fmu_state,
-        }, next_communication_point, next_regular_point, relative_eq, relative_ge, relative_le, solver::SolverFactory, validate_simulation_steps,
+    },
+    sim::{
+        Error,
+        fmi2::{
+            SimulationSettings, call, input::StaticInput, model::create_model,
+            read_initial_fmu_state, recorder::Recorder, set_start_values, write_final_fmu_state,
+        },
+        next_communication_point, next_regular_point, relative_eq, relative_ge, relative_le,
+        solver::SolverFactory,
+        validate_simulation_steps,
     },
 };
 

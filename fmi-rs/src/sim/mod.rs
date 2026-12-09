@@ -59,16 +59,6 @@ pub(crate) fn validate_length(name: &str, actual: usize, expected: usize) -> Res
     Ok(())
 }
 
-pub type SetTimeFn<'a> = Box<dyn Fn(f64) -> Result<(), Error> + 'a>;
-pub type SetContinuousInputsFn<'a> = Box<dyn Fn(f64) -> Result<(), Error> + 'a>;
-pub type GetEventIndicatorsFn<'a> = Box<dyn Fn(&mut [f64]) -> Result<(), Error> + 'a>;
-pub type GetContinuousStatesFn<'a> = Box<dyn Fn(&mut [f64]) -> Result<(), Error> + 'a>;
-pub type GetNominalsOfContinuousStatesFn<'a> = Box<dyn Fn(&mut [f64]) -> Result<(), Error> + 'a>;
-pub type GetContinuousStateDerivativesFn<'a> = Box<dyn Fn(&mut [f64]) -> Result<(), Error> + 'a>;
-pub type GetDirectionalDerivativeFn<'a> =
-    Box<dyn Fn(&[u32], &[u32], &[f64], &mut [f64]) -> Result<(), Error> + 'a>;
-pub type SetContinuousStatesFn<'a> = Box<dyn Fn(&[f64]) -> Result<(), Error> + 'a>;
-
 /// Approximate equality using both the absolute difference and relative based comparisons.
 pub fn relative_eq(lhs: f64, rhs: f64, relative_tolerance: f64) -> bool {
     relative_eq!(lhs, rhs, max_relative = relative_tolerance)

@@ -7,9 +7,7 @@ use crate::{
     },
     sim::{
         Error, SimulationSliceExt,
-        fmi2::{
-            SimulationSettings, input::StaticInput,
-        },
+        fmi2::{SimulationSettings, input::StaticInput},
         solver::Model,
         validate_length,
     },
@@ -96,7 +94,7 @@ impl Model for Model2 {
     ) -> Result<(), Error> {
         validate_length("x", knowns.len(), self.nx)?;
         validate_length("nominals", nominals.len(), self.nx)?;
-        
+
         if self.nx > 0 {
             expect_ok!(self.fmu.getContinuousStates(knowns));
             expect_ok!(self.fmu.getNominalsOfContinuousStates(nominals));
