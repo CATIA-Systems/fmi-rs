@@ -29,6 +29,7 @@ pub type fmi3InstanceEnvironment = *mut c_void;
 pub const fmi3True: fmi3Boolean = true;
 pub const fmi3False: fmi3Boolean = false;
 
+#[must_use]
 #[repr(i32)]
 #[derive(PartialEq, PartialOrd, Clone, Eq, Ord, Copy)]
 pub enum fmi3Status {

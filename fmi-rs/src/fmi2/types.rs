@@ -20,6 +20,7 @@ pub type fmi2ComponentEnvironment = *mut c_void;
 pub const fmi2True: fmi2Boolean = 1;
 pub const fmi2False: fmi2Boolean = 0;
 
+#[must_use]
 #[repr(i32)]
 #[derive(PartialEq, PartialOrd, Clone, Eq, Ord, Copy)]
 pub enum fmi2Status {
