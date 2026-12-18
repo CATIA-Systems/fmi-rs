@@ -10,9 +10,9 @@ use crate::{
     },
 };
 
-fn call(status: fmi2Status) -> Result<fmi2Status, Error> {
+fn call(status: fmi2Status) -> Result<(), Error> {
     if matches!(status, fmi2Status::Ok | fmi2Status::Warning) {
-        Ok(status)
+        Ok(())
     } else {
         Err(Error::fmi_call_failed(status))
     }

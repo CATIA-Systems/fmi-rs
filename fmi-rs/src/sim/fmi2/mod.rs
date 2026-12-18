@@ -169,9 +169,9 @@ impl Trajectories {
     }
 }
 
-fn call(status: fmi2Status) -> Result<fmi2Status, Error> {
+fn call(status: fmi2Status) -> Result<(), Error> {
     if matches!(status, fmi2Status::Ok | fmi2Status::Warning) {
-        Ok(status)
+        Ok(())
     } else {
         Err(Error::fmi_call_failed(status))
     }
@@ -209,7 +209,7 @@ pub fn set_variable_value<T>(
     fmu: &FMU2<T>,
     value_reference: fmi2ValueReference,
     value: &VariableValue,
-) -> Result<fmi2Status, Error> {
+) -> Result<(), Error> {
     match value {
         VariableValue::Real(value) => call(fmu.setReal(&[value_reference], &[*value])),
         VariableValue::Integer(value) => call(fmu.setInteger(&[value_reference], &[*value])),
@@ -222,7 +222,7 @@ fn set_start_values<T>(
     start_values: &Vec<(String, String)>,
     model_description: &ModelDescription,
     fmu: &FMU2<T>,
-) -> Result<fmi2Status, Error> {
+) -> Result<(), Error> {
     let variable_map: HashMap<&str, &ScalarVariable> = model_description
         .modelVariables
         .iter()
@@ -260,7 +260,7 @@ fn set_start_values<T>(
         return Err(Error::Parameter(message));
     }
 
-    Ok(fmi2Status::Ok)
+    Ok(())
 }
 
 fn read_initial_fmu_state<I>(fmu: &FMU2<I>, path: &Path) -> Result<(), Error> {

@@ -437,9 +437,9 @@ pub fn set_variable_value(
     }
 }
 
-pub fn call(status: fmi3Status) -> Result<fmi3Status, Error> {
+pub fn call(status: fmi3Status) -> Result<(), Error> {
     if matches!(status, fmi3Status::Ok | fmi3Status::Warning) {
-        Ok(status)
+        Ok(())
     } else {
         Err(Error::fmi_call_failed(status))
     }
@@ -449,7 +449,7 @@ fn set_start_values(
     start_values: &Vec<(String, String)>,
     model_description: &ModelDescription,
     fmu: &FMU3,
-) -> Result<fmi3Status, Error> {
+) -> Result<(), Error> {
     let mut configuration_mode = false;
 
     let mut non_structural_start_values = vec![];
@@ -499,7 +499,7 @@ fn set_start_values(
         }
     }
 
-    Ok(fmi3Status::Ok)
+    Ok(())
 }
 
 fn read_initial_fmu_state(fmu: &FMU3, path: &Path) -> Result<(), Error> {
