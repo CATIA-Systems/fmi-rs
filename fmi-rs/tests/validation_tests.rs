@@ -24,6 +24,12 @@ fn initial_unknowns_error(problems: &[ValidationError]) -> bool {
         .any(|p| p.message.contains("initial unknowns"))
 }
 
+fn missing_independent_variable(problems: &[ValidationError]) -> bool {
+    problems
+        .iter()
+        .any(|p| p.message.contains("independent variable"))
+}
+
 const CLOCK_TEST_BASE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <fmiModelDescription fmiVersion="3.0" modelName="ClockTest" instantiationToken="">
   <CoSimulation modelIdentifier="ClockTest" hasEventMode="true"/>
@@ -39,6 +45,21 @@ const CLOCK_TEST_BASE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     {initial_unknowns}
   </ModelStructure>
 </fmiModelDescription>"#;
+
+#[test]
+fn missing_independent_variable_is_reported() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<fmiModelDescription fmiVersion="3.0" modelName="Test" instantiationToken="t">
+  <CoSimulation modelIdentifier="Test"/>
+  <ModelVariables>
+    <Float64 name="y" valueReference="1" causality="output" variability="discrete" initial="exact" start="0"/>
+  </ModelVariables>
+  <ModelStructure>
+    <Output valueReference="1"/>
+  </ModelStructure>
+</fmiModelDescription>"#;
+    assert!(missing_independent_variable(&validate_model_description(xml)));
+}
 
 #[test]
 fn output_clock_not_required_in_initial_unknowns() {

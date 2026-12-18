@@ -187,6 +187,13 @@ impl ModelDescription {
             }
         }
 
+        if independent_variable.is_none() {
+            problems.push(ValidationError {
+                range: vec![],
+                message: "Missing independent variable".to_string(),
+            });
+        }
+
         // validate outputs
         for unknown in &self.outputs {
             problems.extend(self.validate_unknown(unknown));
