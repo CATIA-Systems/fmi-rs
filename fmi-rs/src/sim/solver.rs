@@ -164,6 +164,7 @@ impl Solver for ForwardEuler {
         self.start_time = time;
         self.n_steps = 0;
         self.model.init(&mut self.x, &mut self.nominals, None)?;
+        self.model.root(time, &self.x, &mut self.pre_z)?;
         self.der_x.fill(0.0);
         self.z.fill(0.0);
         Ok(())
