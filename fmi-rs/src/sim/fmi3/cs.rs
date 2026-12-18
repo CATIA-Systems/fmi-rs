@@ -144,6 +144,8 @@ pub fn simulate(
         intermediate_update_handler,
     )?;
 
+    let mut next_event_time = None;
+
     if let Some(path) = &settings.initial_fmu_state_file {
         read_initial_fmu_state(&fmu, path)?;
         set_start_values(
@@ -181,17 +183,16 @@ pub fn simulate(
                 let mut terminateSimulation = false;
                 let mut nominalsOfContinuousStatesChanged = false;
                 let mut valuesOfContinuousStatesChanged = false;
-                let mut nextEventTime = None;
 
                 call(fmu.updateDiscreteStates(
                     &mut discreteStatesNeedUpdate,
                     &mut terminateSimulation,
                     &mut nominalsOfContinuousStatesChanged,
                     &mut valuesOfContinuousStatesChanged,
-                    &mut nextEventTime,
+                    &mut next_event_time,
                 ))?;
 
-                if let Some(next_event_time) = nextEventTime
+                if let Some(next_event_time) = next_event_time
                     && relative_le(next_event_time, time, relative_tolerance)
                 {
                     return Err(Error::NextEventTime {
@@ -236,7 +237,7 @@ pub fn simulate(
                 time,
                 next_regular_point,
                 next_input_event_time,
-                None,
+                next_event_time,
                 stop_time,
                 None,
                 relative_tolerance,
@@ -300,7 +301,11 @@ pub fn simulate(
             false
         };
 
-        input_applied = if event_mode_used && (input_event || event_handling_needed) {
+        let time_event = event_mode_used
+            && next_event_time.is_some_and(|t| relative_eq(time, t, relative_tolerance));
+
+        input_applied = if event_mode_used && (input_event || event_handling_needed || time_event)
+        {
             call(fmu.enterEventMode())?;
 
             if input_event && let Some(input) = &input {
@@ -313,17 +318,16 @@ pub fn simulate(
                 let mut terminateSimulation = false;
                 let mut nominalsOfContinuousStatesChanged = false;
                 let mut valuesOfContinuousStatesChanged = false;
-                let mut nextEventTime = None;
 
                 call(fmu.updateDiscreteStates(
                     &mut discreteStatesNeedUpdate,
                     &mut terminateSimulation,
                     &mut nominalsOfContinuousStatesChanged,
                     &mut valuesOfContinuousStatesChanged,
-                    &mut nextEventTime,
+                    &mut next_event_time,
                 ))?;
 
-                if let Some(next_event_time) = nextEventTime
+                if let Some(next_event_time) = next_event_time
                     && relative_le(next_event_time, time, relative_tolerance)
                 {
                     return Err(Error::NextEventTime {
