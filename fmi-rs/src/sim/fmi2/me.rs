@@ -149,10 +149,12 @@ pub fn simulate<S: SolverFactory>(
         let next_input_event_time = input.as_ref().and_then(|i| i.next_event_time(time));
 
         let next_communication_point = next_communication_point(
+            time,
             next_regular_point,
             next_input_event_time,
             next_event_time,
             stop_time,
+            solver.min_step_size(),
             relative_tolerance,
         );
 

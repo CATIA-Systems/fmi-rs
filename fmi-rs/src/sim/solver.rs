@@ -59,6 +59,9 @@ pub trait Model {
 }
 
 pub trait Solver {
+    fn min_step_size(&self) -> Option<f64> {
+        None
+    }
     fn reset(&mut self, time: f64) -> Result<(), Error>;
     fn step(&mut self, next_time: f64) -> Result<(f64, bool), Error>;
 }
@@ -153,6 +156,10 @@ impl ForwardEuler {
 }
 
 impl Solver for ForwardEuler {
+    fn min_step_size(&self) -> Option<f64> {
+        Some(self.fixed_step_size)
+    }
+
     fn reset(&mut self, time: f64) -> Result<(), Error> {
         self.start_time = time;
         self.n_steps = 0;

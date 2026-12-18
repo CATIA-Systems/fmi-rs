@@ -131,10 +131,12 @@ pub fn validate_simulation_steps(
 
 /// Calculates the next communication point
 pub fn next_communication_point(
+    time: f64,
     next_regular_point: f64,
     next_input_event_time: Option<f64>,
     next_event_time: Option<f64>,
     stop_time: f64,
+    min_step_size: Option<f64>,
     relative_tolerance: f64,
 ) -> f64 {
     let mut next_communication_point = next_regular_point;
@@ -161,6 +163,10 @@ pub fn next_communication_point(
 
     if relative_gt(next_communication_point, stop_time, relative_tolerance) {
         next_communication_point = stop_time;
+    }
+
+    if let Some(min_step_size) = min_step_size {
+        next_communication_point = next_communication_point.max(time + min_step_size);
     }
 
     next_communication_point

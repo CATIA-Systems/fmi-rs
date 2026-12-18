@@ -102,10 +102,12 @@ pub fn simulate(
 
         let next_communication_point = if can_handle_variable_communication_step_size {
             next_communication_point(
+                time,
                 next_regular_point,
                 next_input_event_time,
                 None,
                 stop_time,
+                None,
                 relative_tolerance,
             )
         } else {

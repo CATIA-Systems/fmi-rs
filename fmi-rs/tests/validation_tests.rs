@@ -58,7 +58,9 @@ fn missing_independent_variable_is_reported() {
     <Output valueReference="1"/>
   </ModelStructure>
 </fmiModelDescription>"#;
-    assert!(missing_independent_variable(&validate_model_description(xml)));
+    assert!(missing_independent_variable(&validate_model_description(
+        xml
+    )));
 }
 
 #[test]
